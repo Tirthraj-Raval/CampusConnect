@@ -6,11 +6,21 @@
   "scripts": {
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test test/*.test.js",
+    "dev:local": "nodemon scripts/local.js api",
+    "worker": "node queues/worker.js",
+    "worker:local": "node scripts/local.js worker",
+    "db:local": "node scripts/migrate-local.js",
+    "test:infrastructure": "node scripts/test-infrastructure.js",
+    "storage:import": "node scripts/import-certificates.js"
   },
   "author": "Tirthraj Raval",
   "license": "ISC",
   "dependencies": {
+    "@azure/storage-blob": "^12.34.0",
+    "@socket.io/redis-adapter": "^8.3.0",
+    "bullmq": "^6.6.1",
+    "connect-redis": "^10.0.0",
     "cors": "^2.8.5",
     "csv-parse": "^5.6.0",
     "csv-parser": "^3.2.0",
@@ -18,13 +28,16 @@
     "dotenv": "^17.0.1",
     "express": "^5.1.0",
     "express-session": "^1.18.1",
+    "ioredis": "^6.0.0",
     "morgan": "^1.10.0",
     "multer": "^2.0.1",
+    "node-pg-migrate": "^9.0.0",
     "nodemon": "^3.1.14",
     "passport": "^0.7.0",
     "passport-google-oauth20": "^2.0.0",
     "pg": "^8.16.3",
     "puppeteer": "^24.14.0",
+    "redis": "^6.3.1",
     "sanitize-html": "^2.17.0",
     "socket.io": "^4.8.1"
   }

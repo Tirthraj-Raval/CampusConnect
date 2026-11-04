@@ -3,12 +3,12 @@ const router = express.Router();
 const multer = require('multer');
 const csv = require('csv-parser');
 const pool = require('../utils/db');
-const fs = require('fs');
+const { Readable } = require('stream');
 const crypto = require('crypto');
 const sanitizeHtml = require('sanitize-html');
 const checkSuperadminEmail = require('../middlewares/checkSuperAdminEmail');
 
-const upload = multer({ dest: 'uploads/' });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
 // 🔐 Utility: UUID v5 based on email (deterministic)
 function generateUUIDFromGoogleId(email) {
@@ -57,14 +57,15 @@ router.post('/', checkSuperadminEmail, async (req, res) => {
 // ✅ 2. Upload Students CSV
 router.post('/:id/upload-students', checkSuperadminEmail, upload.single('csv'), async (req, res) => {
   const university_id = req.params.id;
-  const filePath = req.file?.path;
+  const filePath = req.file?.buffer;
 
   if (!filePath) return res.status(400).json({ error: 'CSV file missing' });
 
   const students = [];
 
-  fs.createReadStream(filePath)
+  Readable.from([filePath])
     .pipe(csv())
+    .on('error', () => { if (!res.headersSent) res.status(400).json({ error: 'Invalid CSV' }); })
     .on('data', (row) => students.push(row))
     .on('end', async () => {
       try {
@@ -88,7 +89,7 @@ router.post('/:id/upload-students', checkSuperadminEmail, upload.single('csv'), 
           inserted++;
         }
 
-        fs.unlinkSync(filePath);
+
         res.status(200).json({ message: `${inserted} students uploaded successfully` });
       } catch (err) {
         console.error('Error uploading students:', err);
@@ -100,14 +101,15 @@ router.post('/:id/upload-students', checkSuperadminEmail, upload.single('csv'), 
 // ✅ 3. Upload Clubs CSV with sanitization and club_email + about_html support
 router.post('/:id/upload-clubs', checkSuperadminEmail, upload.single('csv'), async (req, res) => {
   const university_id = req.params.id;
-  const filePath = req.file?.path;
+  const filePath = req.file?.buffer;
 
   if (!filePath) return res.status(400).json({ error: 'CSV file missing' });
 
   const clubs = [];
 
-  fs.createReadStream(filePath)
+  Readable.from([filePath])
     .pipe(csv())
+    .on('error', () => { if (!res.headersSent) res.status(400).json({ error: 'Invalid CSV' }); })
     .on('data', (row) => {
       // Normalize all keys to lowercase for consistent access
       const normalized = {};
@@ -169,7 +171,7 @@ router.post('/:id/upload-clubs', checkSuperadminEmail, upload.single('csv'), asy
           inserted++;
         }
 
-        fs.unlinkSync(filePath); // clean up
+ // clean up
         return res.status(200).json({ message: `${inserted} clubs uploaded successfully, ${skipped} skipped.` });
       } catch (err) {
         console.error('Error uploading clubs:', err);

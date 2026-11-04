@@ -1,3 +1,4 @@
+const { withCertificateUrl } = require('../../services/storage/certificateUrls');
 const db = require('../../utils/db');
 
 exports.getStudentCertificates = async (req, res) => {
@@ -28,7 +29,7 @@ exports.getStudentCertificates = async (req, res) => {
       ORDER BY certificates.generated_at DESC
     `, [userId]);
 
-    res.json(result.rows);
+    res.json(result.rows.map(withCertificateUrl));
   } catch (err) {
     console.error("Error fetching certificates:", err);
     res.status(500).json({ error: 'Failed to fetch certificates' });
