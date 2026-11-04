@@ -1,19 +1,9 @@
 const { Pool } = require('pg');
-require('dotenv').config();
-
-try {
-  const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    ssl: {
-      rejectUnauthorized: false,
-    },
-    family: 4,
-  });
-
-  console.log('✅ PostgreSQL pool created successfully');
-
-  module.exports = pool;
-} catch (error) {
-  console.error('❌ Failed to create PostgreSQL pool:', error.message);
-  process.exit(1);
-}
+require('../config/environment');
+const mode = process.env.DATABASE_SSL || 'require';
+if (!['disable', 'require', 'verify-full'].includes(mode)) throw new Error('Invalid DATABASE_SSL');
+const pool = new Pool({ connectionString: process.env.DATABASE_URL,
+  ssl: mode === 'disable' ? false : { rejectUnauthorized: mode === 'verify-full' },
+  connectionTimeoutMillis: 10000, family: 4 });
+pool.on('error', () => console.error('[database] idle connection error'));
+module.exports = pool;

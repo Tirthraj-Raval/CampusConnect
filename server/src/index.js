@@ -3,7 +3,7 @@ const cors = require('cors');
 const morgan = require('morgan');
 const session = require('express-session');
 const passport = require('passport');
-require('dotenv').config();
+require('../config/environment');
 require('../config/passport');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -25,6 +25,12 @@ const rsvpsRoutes = require("../routes/rsvps");
 const studentRoutes = require('../routes/student');
 const studentAuth = require('../routes/studentAuth');
 
+const { RedisStore } = require('connect-redis');
+const { createSessionClient, closeRedis } = require('../config/redis');
+const { initializeSockets } = require('../sockets');
+const { initializeStorage } = require('../services/storage');
+const { closeQueue } = require('../queues');
+const sessionClient = createSessionClient();
 const app = express();
 const PORT = process.env.PORT || 5000;
 const appUrl = process.env.APP_URL || 'http://localhost:3000';
@@ -69,6 +75,7 @@ if (!process.env.SESSION_SECRET) {
 // to the authenticated Passport user on socket.request.user.
 const sessionMiddleware = session({
   secret: process.env.SESSION_SECRET,
+  store: new RedisStore({ client: sessionClient, prefix: (process.env.REDIS_PREFIX || 'campusconnect') + ':session:' }),
   resave: false,
   saveUninitialized: false,
   cookie: {
@@ -110,6 +117,7 @@ app.use("/api/clubs", notificationsRoutes);
 app.use("/api/clubs", certificatesRoutes);
 
 // Student routes
+app.use('/api/files', require('../routes/files'));
 app.use('/api/student', studentRoutes);
 app.use('/auth/student', studentAuth);
 
@@ -127,71 +135,6 @@ app.use('/auth/student', studentAuth);
 // on the authenticated session, so clients don't have to remember. Membership
 // in the ownership rooms is also enforced: you cannot subscribe to another
 // user's notification firehose even if you know their id.
-io.on('connection', (socket) => {
-  const req = socket.request;
-  const user = req.user || null;
-
-  console.log(
-    '🔌 New client connected:',
-    socket.id,
-    user ? `as ${user.type} ${user.id}` : '(unauthenticated)'
-  );
-
-  // Auto-join ownership rooms based on the session.
-  if (user) {
-    if (user.type === 'club') {
-      socket.join(`club_${user.id}`);
-    } else if (user.type === 'student' || user.type === 'superadmin') {
-      socket.join(`user_${user.id}`);
-    }
-  }
-
-  // Live-event pages: any authenticated user can subscribe to events they can
-  // legitimately see. We don't enforce read permission here — the browser only
-  // shows the page after the REST call succeeds, so joining the room only
-  // matters to receive real-time deltas.
-  socket.on('join_event_room', (eventId) => {
-    if (!user) return;
-    if (eventId === undefined || eventId === null) return;
-    socket.join(`event_${eventId}`);
-    console.log(`🟢 Socket ${socket.id} joined event_${eventId}`);
-  });
-
-  socket.on('leave_event_room', (eventId) => {
-    if (eventId === undefined || eventId === null) return;
-    socket.leave(`event_${eventId}`);
-    console.log(`🔴 Socket ${socket.id} left event_${eventId}`);
-  });
-
-  // Manual join_user_room — legacy clients may still emit this. We only accept
-  // it if the id matches the authenticated user.
-  socket.on('join_user_room', (userId) => {
-    if (!user || String(user.id) !== String(userId)) {
-      console.log(`⛔ join_user_room denied for socket ${socket.id}`);
-      return;
-    }
-    socket.join(`user_${userId}`);
-  });
-
-  // Manual join_club_room — accepted only from the matching club account.
-  socket.on('join_club_room', (clubId) => {
-    if (!user || user.type !== 'club' || String(user.id) !== String(clubId)) {
-      console.log(`⛔ join_club_room denied for socket ${socket.id}`);
-      return;
-    }
-    socket.join(`club_${clubId}`);
-  });
-
-  socket.on('leave_club_room', (clubId) => {
-    if (clubId === undefined || clubId === null) return;
-    socket.leave(`club_${clubId}`);
-  });
-
-  socket.on('disconnect', () => {
-    console.log('❌ Client disconnected:', socket.id);
-  });
-});
-
 // ✅ Auth Routes
 app.get('/auth/student/google',
   passport.authenticate('student-google', { scope: ['profile', 'email'] })
@@ -263,6 +206,33 @@ app.get('/api/health', (req, res) => {
   res.json({ message: 'Backend running fine' });
 });
 
-server.listen(PORT, () => {
-  console.log(`🚀 Server listening on http://localhost:${PORT}`);
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  const timer = setTimeout(() => process.exit(1), 15000); timer.unref();
+  await new Promise(resolve => io.close(resolve));
+  await closeQueue();
+  await closeRedis();
+  if (sessionClient.isOpen) {
+    if (sessionClient.isReady) await sessionClient.close();
+    else sessionClient.destroy();
+  }
+  await pool.end();
+  clearTimeout(timer);
+}
+async function start() {
+  let startupTimer;
+  try {
+    await Promise.race([
+      Promise.all([sessionClient.connect(), initializeSockets(io), initializeStorage(), pool.query('SELECT 1')]),
+      new Promise((_, reject) => { startupTimer = setTimeout(() => reject(new Error('Startup timeout')), 20000); }),
+    ]);
+  } finally { clearTimeout(startupTimer); }
+  server.listen(PORT, () => console.log('Server listening on port ' + PORT));
+}
+process.on('SIGTERM', shutdown); process.on('SIGINT', shutdown);
+start().catch(async () => {
+  console.error('Infrastructure startup failed. Check database, Redis and Blob configuration.');
+  await shutdown(); process.exitCode = 1;
 });
