@@ -127,4 +127,39 @@ function sanitizeRichHtml(dirtyHtml) {
   return sanitizeHtml(dirtyHtml, SANITIZE_OPTIONS);
 }
 
-module.exports = { sanitizeRichHtml };
+// ---- Styled pages (club About) ---------------------------------------------
+// These are always rendered inside a sandboxed iframe (client/components/
+// HtmlFrame.tsx): no scripts run there and its CSS cannot reach the rest of the
+// app. That lets clubs use a <style> block and any inline CSS. Tags, links and
+// event handlers get the same rules as sanitizeRichHtml.
+const STYLED_OPTIONS = {
+  ...SANITIZE_OPTIONS,
+  allowedTags: [...ALLOWED_TAGS, 'style'],
+  // Needed for <style>. Safe here only because of the iframe described above.
+  allowVulnerableTags: true,
+  // No allowedStyles: inline style attributes are kept as written.
+  allowedStyles: undefined,
+};
+
+const GOOGLE_FONTS_IMPORT = /^@import\s+(url\(\s*)?["']?https:\/\/fonts\.googleapis\.com\/[^"')\s;]*["']?\s*\)?[^;]*;$/i;
+
+// Keeps CSS to things that only affect looks: Google Fonts imports, https and
+// data image URLs. Anything else that loads or runs something is removed.
+function cleanCss(css) {
+  return css
+    .replace(/@import[^;]*;?/gi, (rule) => (GOOGLE_FONTS_IMPORT.test(rule.trim()) ? rule : ''))
+    .replace(/url\(\s*(["']?)(.*?)\1\s*\)/gi, (match, _quote, target) =>
+      /^(https:\/\/|data:image\/(png|jpe?g|gif|webp);)/i.test(target.trim()) ? match : 'none'
+    )
+    .replace(/expression\s*\(|-moz-binding|behavior\s*:/gi, '');
+}
+
+function sanitizeStyledHtml(dirtyHtml) {
+  if (dirtyHtml === null || dirtyHtml === undefined) return dirtyHtml;
+  if (typeof dirtyHtml !== 'string') return '';
+  const clean = sanitizeHtml(dirtyHtml, STYLED_OPTIONS);
+  // sanitize-html writes <style> with no attributes and its text untouched.
+  return clean.replace(/<style>([\s\S]*?)<\/style>/g, (_m, css) => `<style>${cleanCss(css)}</style>`);
+}
+
+module.exports = { sanitizeRichHtml, sanitizeStyledHtml, cleanCss };

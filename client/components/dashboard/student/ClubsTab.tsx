@@ -6,7 +6,7 @@ import { EmptyState } from '../shared/EmptyState';
 
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import SafeHtml from '../../SafeHtml';
+import HtmlFrame from '../../HtmlFrame';
 import { Search, Users, ArrowLeft } from 'lucide-react';
 import type { ClubSearchResult, Club } from './types';
 import { apiFetch, API_BASE } from '../../../lib/api/http';
@@ -167,10 +167,7 @@ export default function ClubsTab() {
             {selectedClub.about_html && (
               <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl p-6 border border-blue-200">
                 <h3 className="text-xl font-bold text-gray-800 mb-4">About This Club</h3>
-                <SafeHtml
-                  className="prose max-w-none text-gray-700"
-                  html={selectedClub.about_html}
-                />
+                <HtmlFrame title={`About ${selectedClub.name}`} html={selectedClub.about_html} />
               </div>
             )}
           </motion.div>

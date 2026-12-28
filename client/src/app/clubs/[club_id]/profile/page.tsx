@@ -1,17 +1,18 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { apiFetch } from '../../../../../lib/api/http';
 
 const EditClubProfile = () => {
   const params = useParams();
   const router = useRouter();
   const [club, setClub] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const fetchClub = async () => {
-      const apiBase = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:5000';
-      const res = await fetch(`${apiBase}/api/club/${params.club_id}`);
+      const res = await apiFetch(`/api/club/${params.club_id}`);
       const data = await res.json();
       setClub(data);
       setLoading(false);
@@ -21,17 +22,24 @@ const EditClubProfile = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const apiBase = process.env.NEXT_PUBLIC_API_BASE || 'http://localhost:5000';
-    const res = await fetch(`${apiBase}/api/club/${params.club_id}`, {
+    // apiFetch sends the session cookie; the plain fetch here did not, so
+    // saving always failed with 401.
+    const res = await apiFetch(`/api/club/${params.club_id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(club),
+      body: JSON.stringify({
+        name: club.name,
+        logo_url: club.logo_url,
+        description: club.description,
+        about_html: club.about_html,
+      }),
     });
 
     if (res.ok) {
       router.push(`/clubs/${params.club_id}/dashboard`);
     } else {
-      console.error('Update failed');
+      const data = await res.json().catch(() => null);
+      setError(data?.error || 'Update failed');
     }
   };
 
@@ -67,6 +75,7 @@ const EditClubProfile = () => {
           value={club.about_html || ''}
           onChange={(e) => setClub({ ...club, about_html: e.target.value })}
         />
+        {error && <p className="text-sm text-red-600">{error}</p>}
         <button
           type="submit"
           className="bg-emerald-600 text-white px-4 py-2 rounded hover:bg-emerald-700"

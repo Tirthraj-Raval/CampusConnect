@@ -76,6 +76,9 @@ export type ClubData = {
   logo_url?: string;
   about_html?: string;
   created_at: string;
+  social_links?: Record<string, string>;
+  setup_step?: number;
+  setup_completed_at?: string | null;
 };
 
 export type RSVP = {

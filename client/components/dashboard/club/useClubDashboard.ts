@@ -3,7 +3,7 @@
 import { clubApi } from '../../../lib/api/club';
 
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { io, type Socket } from 'socket.io-client';
 import type {
   User as ClubMember,
@@ -20,6 +20,7 @@ import { apiFetch, API_BASE } from '../../../lib/api/http';
 
 export function useClubDashboard() {
   const params = useParams();
+  const router = useRouter();
 
   const clubId = params?.club_id as string;
 
@@ -154,6 +155,13 @@ export function useClubDashboard() {
           clubApi.rsvps(clubId),
         ]);
 
+        // The club details endpoint is public, so a signed-out visitor (or
+        // another club) only shows up as 401/403 on the owner-only calls.
+        if (committeeRes.status === 401 || committeeRes.status === 403) {
+          router.replace('/club-login');
+          return;
+        }
+
         if (clubRes.ok) {
           const club = await clubRes.json();
           setClubData(club);
@@ -211,7 +219,7 @@ export function useClubDashboard() {
         if (!silent) setLoading(false);
       }
     },
-    [clubId],
+    [clubId, router],
   );
 
   useEffect(() => {

@@ -6,12 +6,24 @@ const feedbackController = require('../controllers/students/feedbackController')
 const certificateController = require('../controllers/students/certificatesController');
 const subscriptionController = require('../controllers/students/subscriptionController');
 const notificationController = require('../controllers/students/notificationController');
-const {ensureAuthenticated} = require('../middlewares/auth');
+const {ensureAuthenticated, restrictTo} = require('../middlewares/auth');
+const { requireOnboardedStudent } = require('../middlewares/onboarding');
+const { parseImage } = require('../services/storage/images');
 
-// Student Profile
-router.get('/me', ensureAuthenticated, studentController.getStudentProfile);
-router.put('/me', ensureAuthenticated, studentController.updateStudentProfile);
-router.delete('/me', ensureAuthenticated, studentController.deleteStudentAccount);
+// Every route here acts on the logged-in student. Club sessions were let
+// through before and got empty or wrong results.
+router.use(ensureAuthenticated, restrictTo('student', 'superadmin'));
+
+// Profile + onboarding: reachable while onboarding is still open.
+router.get('/me', studentController.getStudentProfile);
+router.put('/me', studentController.updateStudentProfile);
+router.post('/me/photo', parseImage, studentController.uploadPhoto);
+router.post('/onboarding/complete', studentController.completeOnboarding);
+router.get('/programs', studentController.getPrograms);
+router.delete('/me', studentController.deleteStudentAccount);
+
+// Everything below needs onboarding finished.
+router.use(requireOnboardedStudent);
 
 // Subscriptions
 router.get('/subscriptions', ensureAuthenticated, subscriptionController.getSubscriptions);

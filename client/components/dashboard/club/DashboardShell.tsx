@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useDashboard } from './context';
 import DashboardTabs from './DashboardTabs';
+import SetupBanner from './SetupBanner';
 import FloatingNotifications from './FloatingNotifications';
 import ToastNotifications from './ToastNotifications';
 const EventModal = dynamic(() => import('./EventModal'));
@@ -279,6 +280,7 @@ export default function DashboardShell() {
 
         {/* Page Content */}
         <main className="p-6">
+          <SetupBanner club={clubData} />
           <DashboardTabs activeSection={activeSection} />
         </main>
       </div>

@@ -2,6 +2,7 @@
 const express = require('express');
 const passport = require('passport');
 require('../config/passport'); // 🔁 Use student-specific passport strategy
+const { studentNeedsOnboarding } = require('../utils/identity');
 
 const router = express.Router();
 const appUrl = process.env.APP_URL || 'http://localhost:3000';
@@ -17,10 +18,11 @@ router.get('/google/callback',
     failureRedirect: `${appUrl}/student-login`, // redirect to login page on failure
   }),
   (req, res) => {
-    const studentId = req.user.id;
-    console.log('Student authenticated:', req.user);
-    console.log("Session created is req.session:", req.session);
-    return res.redirect(`${appUrl}/students/${studentId}/dashboard`);
+    // New accounts finish onboarding before they see the dashboard.
+    if (studentNeedsOnboarding({ ...req.user, type: 'student' })) {
+      return res.redirect(`${appUrl}/onboarding/student`);
+    }
+    return res.redirect(`${appUrl}/students/${req.user.id}/dashboard`);
   }
 );
 

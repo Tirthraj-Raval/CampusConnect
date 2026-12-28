@@ -30,7 +30,7 @@ type SafeHtmlProps = {
   extraAllowedAttrs?: string[];
 };
 
-const DEFAULT_ALLOWED_TAGS = [
+export const DEFAULT_ALLOWED_TAGS = [
   "div", "span", "section", "article", "header", "footer", "main", "nav",
   "h1", "h2", "h3", "h4", "h5", "h6",
   "p", "br", "hr", "blockquote", "pre", "code",
@@ -41,7 +41,7 @@ const DEFAULT_ALLOWED_TAGS = [
   "address", "cite", "q", "time", "abbr", "kbd", "var",
 ];
 
-const DEFAULT_ALLOWED_ATTRS = [
+export const DEFAULT_ALLOWED_ATTRS = [
   "class", "id", "style", "title", "lang", "dir", "role",
   "href", "name", "target", "rel",
   "src", "alt", "width", "height", "loading",
