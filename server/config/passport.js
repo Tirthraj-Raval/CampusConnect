@@ -2,6 +2,7 @@ const passport = require('passport');
 const { Strategy: GoogleStrategy } = require('passport-google-oauth20');
 const pool = require('../utils/db');
 const crypto = require('crypto');
+const { universityIdForEmail } = require('../utils/identity');
 
 const backendUrl = process.env.BACKEND_URL || 'http://localhost:5000';
 
@@ -83,6 +84,19 @@ passport.deserializeUser(async (obj, done) => {
   }
 });
 
+// Accounts created before universities were linked by domain have no
+// university_id; fill it in on their next login.
+async function attachUniversity(user) {
+  if (user.university_id) return user;
+  const universityId = await universityIdForEmail(user.email);
+  if (!universityId) return user;
+  const { rows } = await pool.query(
+    'UPDATE users SET university_id = $1 WHERE id = $2 AND university_id IS NULL RETURNING *',
+    [universityId, user.id]
+  );
+  return rows[0] || user;
+}
+
 // ---------------------------------------------------------------------------
 // Student strategy — personal Google OAuth for enrolled students.
 // ---------------------------------------------------------------------------
@@ -107,7 +121,7 @@ passport.use('student-google', new GoogleStrategy({
       [email, googleId]
     );
     if (existingUser.rows.length > 0) {
-      return done(null, existingUser.rows[0]);
+      return done(null, await attachUniversity(existingUser.rows[0]));
     }
 
     // Existing row imported via CSV without a google_id yet — patch it in.
@@ -117,7 +131,7 @@ passport.use('student-google', new GoogleStrategy({
         'UPDATE users SET google_id = $1 WHERE email = $2 RETURNING *',
         [googleId, email]
       );
-      return done(null, updated.rows[0]);
+      return done(null, await attachUniversity(updated.rows[0]));
     }
 
     // Brand-new signup — only permitted from a whitelisted university domain.
@@ -126,12 +140,16 @@ passport.use('student-google', new GoogleStrategy({
       return done(null, false);
     }
 
+    // New accounts start with onboarding_completed_at NULL, which sends them
+    // through /onboarding/student. They are attached to their university by
+    // email domain so roll numbers, search and committees work straight away.
     const uuid = generateUUIDFromGoogleId(googleId);
+    const universityId = await universityIdForEmail(email);
     const newUser = await pool.query(
-      `INSERT INTO users (id, name, email, profile_pic, role, google_id)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO users (id, name, email, profile_pic, role, google_id, university_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [uuid, profile.displayName, email, profile.photos?.[0]?.value || null, 'student', googleId]
+      [uuid, profile.displayName, email, profile.photos?.[0]?.value || null, 'student', googleId, universityId]
     );
 
     return done(null, newUser.rows[0]);
@@ -159,10 +177,10 @@ passport.use('club-google', new GoogleStrategy({
     return done(null, false);
   }
 
-  // if (!isValidClubEmail(email)) {
-  //   console.log('❌ Club login rejected — email does not match *club*@<allowed_domain>:', email);
-  //   return done(null, false);
-  // }
+  // The *club*@<university domain> rule is enforced where club accounts are
+  // created (routes/university.js CSV upload). Login only links to a row the
+  // super admin already provisioned, so checking again here would only lock
+  // out clubs provisioned before the rule existed.
 
   try {
     // Fast path: already linked.

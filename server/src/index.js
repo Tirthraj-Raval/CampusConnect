@@ -10,6 +10,7 @@ const { Server } = require('socket.io');
 const path = require('path');
 
 const pool = require('../utils/db');
+const { studentNeedsOnboarding, clubNeedsSetup } = require('../utils/identity');
 const universityRoutes = require('../routes/university');
 const adminRoutes = require('../routes/admin');
 const clubRoutes = require('../routes/club'); // adjust path as needed
@@ -63,7 +64,8 @@ app.use(cors({
 
 app.set('trust proxy', 1);
 
-app.use(express.json());
+// Club About pages can be up to 100,000 characters, which is over the 100kb default once JSON escapes it.
+app.use(express.json({ limit: '300kb' }));
 app.use(morgan('dev'));
 
 if (!process.env.SESSION_SECRET) {
@@ -135,54 +137,27 @@ app.use('/auth/student', studentAuth);
 // on the authenticated session, so clients don't have to remember. Membership
 // in the ownership rooms is also enforced: you cannot subscribe to another
 // user's notification firehose even if you know their id.
-// ✅ Auth Routes
-app.get('/auth/student/google',
-  passport.authenticate('student-google', { scope: ['profile', 'email'] })
-);
-
-app.get('/auth/student/google/callback',
-  passport.authenticate('student-google', {
-    failureRedirect: `${appUrl}/student-login`
-  }),
-  (req, res) => {
-    res.redirect(`${appUrl}`);
-  }
-);
-
-// 🔁 Club Auth Routes
-app.get('/auth/club/google',
-  passport.authenticate('club-google', { scope: ['profile', 'email'] })
-);
-
-app.get('/auth/club/google/callback',
-  passport.authenticate('club-google', {
-    failureRedirect: `${appUrl}/club-login`
-  }),
-  (req, res) => {
-    res.redirect(`${appUrl}/clubs/dashboard`);
-  }
-);
-
-
+// Google login routes live in routes/studentAuth.js and routes/clubAuth.js
+// (mounted above). A second copy here could never run because the routers
+// answer first.
 
 // ✅ Auth Session Info
 app.get('/api/auth/me', (req, res) => {
-  if (req.isAuthenticated() && req.user) {
-    const user = req.user;
-
-    if (user?.role === 'student') {
-      return res.status(200).json({ type: 'student', user });
-    } else if (user?.role === 'superadmin') {
-      console.log("✅ Superadmin session info:", user);
-      return res.status(200).json({ type: 'superadmin', user });
-    } else if (user?.google_id && user?.name && !user?.role) {
-      return res.status(200).json({ type: 'club', user });
-    }
-
+  if (!req.isAuthenticated() || !req.user) {
+    return res.status(401).json({ message: 'Not authenticated' });
+  }
+  const user = req.user;
+  if (!['student', 'superadmin', 'club'].includes(user.type)) {
     return res.status(500).json({ message: 'Unknown user type' });
   }
-
-  return res.status(401).json({ message: 'Not authenticated' });
+  // The Google account id is never needed in the browser.
+  const { google_id, ...safeUser } = user;
+  return res.status(200).json({
+    type: user.type,
+    user: safeUser,
+    onboarding_required: studentNeedsOnboarding(user),
+    setup_required: clubNeedsSetup(user),
+  });
 });
 
 

@@ -7,6 +7,7 @@ const { Readable } = require('stream');
 const crypto = require('crypto');
 const sanitizeHtml = require('sanitize-html');
 const checkSuperadminEmail = require('../middlewares/checkSuperAdminEmail');
+const { isClubEmailForUniversity } = require('../utils/identity');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
@@ -121,6 +122,7 @@ router.post('/:id/upload-clubs', checkSuperadminEmail, upload.single('csv'), asy
     .on('end', async () => {
       try {
         let inserted = 0, skipped = 0;
+        const rejected = [];
 
         for (const club of clubs) {
           const name = club.name;
@@ -132,6 +134,13 @@ router.post('/:id/upload-clubs', checkSuperadminEmail, upload.single('csv'), asy
 
           if (!name || !secretary_email) {
             skipped++;
+            continue;
+          }
+
+          // Club logins must look like *club*@<this university's domain>.
+          if (!club_email || !(await isClubEmailForUniversity(club_email, university_id))) {
+            skipped++;
+            rejected.push({ name, reason: 'club_email must look like something-club@university-domain' });
             continue;
           }
 
@@ -152,10 +161,16 @@ router.post('/:id/upload-clubs', checkSuperadminEmail, upload.single('csv'), asy
           );
           const secretary_id = secResult.rows.length ? secResult.rows[0].id : null;
 
-          await pool.query(
+          // clubs.id has no default and the login column is `email`; the old
+          // insert used a non-existent club_email column and no id, so every
+          // row failed. Re-uploading a CSV skips clubs whose email already exists.
+          // New clubs start with the setup wizard on first login.
+          const result = await pool.query(
             `
-            INSERT INTO clubs (name, description, logo_url, university_id, secretary_id, club_email, about_html)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO clubs (id, name, description, logo_url, university_id, secretary_id, email, about_html)
+            SELECT gen_random_uuid(), $1, $2, $3, $4, $5, $6::text, $7
+             WHERE NOT EXISTS (SELECT 1 FROM clubs WHERE lower(email) = lower($6::text))
+            RETURNING id
           `,
             [
               name,
@@ -168,11 +183,14 @@ router.post('/:id/upload-clubs', checkSuperadminEmail, upload.single('csv'), asy
             ]
           );
 
-          inserted++;
+          if (result.rowCount) inserted++;
+          else skipped++;
         }
 
- // clean up
-        return res.status(200).json({ message: `${inserted} clubs uploaded successfully, ${skipped} skipped.` });
+        return res.status(200).json({
+          message: `${inserted} clubs uploaded successfully, ${skipped} skipped.`,
+          rejected,
+        });
       } catch (err) {
         console.error('Error uploading clubs:', err);
         return res.status(500).json({ error: 'Failed to upload clubs' });

@@ -2,7 +2,7 @@
 
 import { use } from 'react';
 import React, { useEffect, useState } from 'react';
-import SafeHtml from '../../../../../components/SafeHtml';
+import HtmlFrame from '../../../../../components/HtmlFrame';
 
 interface Club {
   id: string;
@@ -11,9 +11,17 @@ interface Club {
   logo_url: string;
   about_html: string;
   university_id: number;
-  google_id: string;
   created_at: string;
+  social_links?: Record<string, string>;
 }
+
+const SOCIAL_LABELS: Record<string, string> = {
+  website: 'Website',
+  instagram: 'Instagram',
+  linkedin: 'LinkedIn',
+  x: 'X',
+  youtube: 'YouTube',
+};
 
 // Accepting `params` as a Promise and unwrapping it with `use()`
 const ClubDashboard = ({ params }: { params: Promise<{ club_id: string }> }) => {
@@ -29,8 +37,8 @@ const ClubDashboard = ({ params }: { params: Promise<{ club_id: string }> }) => 
         const res = await fetch(`${apiBase}/api/club/${club_id}`, {
           credentials: 'include',
         });
-        const data: Club = await res.json();
-        setClub(data);
+        // An unknown id returns { error }, which used to render as an empty club.
+        setClub(res.ok ? ((await res.json()) as Club) : null);
       } catch (err) {
         console.error('Failed to fetch club:', err);
       } finally {
@@ -49,12 +57,13 @@ const ClubDashboard = ({ params }: { params: Promise<{ club_id: string }> }) => 
   {/* Club Header */}
   <div className="flex items-center gap-6">
     <div className="w-24 h-24 rounded-full overflow-hidden border border-emerald-200 shadow bg-gray-100">
-  <img
-    src={club.logo_url}
-    alt="Club Logo"
-    className="w-full h-full object-cover"
-    onError={() => console.log("Image failed to load:", club.logo_url)}
-  />
+  {club.logo_url ? (
+    <img src={club.logo_url} alt="Club Logo" className="w-full h-full object-cover" />
+  ) : (
+    <div className="w-full h-full flex items-center justify-center text-3xl font-bold text-emerald-600">
+      {club.name.charAt(0)}
+    </div>
+  )}
 </div>
 
     
@@ -75,14 +84,28 @@ const ClubDashboard = ({ params }: { params: Promise<{ club_id: string }> }) => 
     </p>
   </div>
 
+  {/* Social links */}
+  {club.social_links && Object.keys(club.social_links).length > 0 && (
+    <div className="mt-6 flex flex-wrap gap-3">
+      {Object.entries(club.social_links).map(([key, url]) => (
+        <a
+          key={key}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-4 py-2 rounded-full bg-emerald-50 text-emerald-700 text-sm font-semibold hover:bg-emerald-100 transition"
+        >
+          {SOCIAL_LABELS[key] || key}
+        </a>
+      ))}
+    </div>
+  )}
+
   {/* About Section */}
   {club.about_html && (
     <div className="mt-8">
       <h2 className="text-2xl font-bold text-sky-600 mb-4">About the Club</h2>
-      <SafeHtml
-        className="prose prose-sky max-w-none"
-        html={club.about_html}
-      />
+      <HtmlFrame title={`About ${club.name}`} html={club.about_html} />
     </div>
   )}
 </div>

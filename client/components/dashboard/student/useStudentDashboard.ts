@@ -3,11 +3,16 @@
 import { studentApi } from '../../../lib/api/student';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { io, type Socket } from 'socket.io-client';
 import type { EventCapacity, Notification, Club, EventDetails } from './types';
 import { apiFetch, API_BASE } from '../../../lib/api/http';
 
+/** Error bodies ({ message }) must never replace a list, or .filter/.map crash. */
+const asArray = <T,>(data: unknown): T[] => (Array.isArray(data) ? (data as T[]) : []);
+
 export function useStudentDashboard() {
+  const router = useRouter();
   const [student, setStudent] = useState<any>(null);
 
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
@@ -84,18 +89,30 @@ export function useStudentDashboard() {
   };
 
   useEffect(() => {
-    fetchStudent();
-    fetchSubscriptions();
-    fetchRsvps();
-    fetchCertificates();
-    fetchAllEvents();
-    fetchSubscribedEvents();
-    fetchNotifications();
-    fetchActivityStatus();
-    fetchClubs();
+    let cancelled = false;
+    (async () => {
+      // Check the session first. Logged-out visitors go to the login page and
+      // new students finish onboarding, instead of every request below failing
+      // (an error body in place of the notifications list crashed the page).
+      const allowed = await fetchStudent();
+      if (cancelled || !allowed) return;
+      fetchSubscriptions();
+      fetchRsvps();
+      fetchCertificates();
+      fetchAllEvents();
+      fetchSubscribedEvents();
+      fetchNotifications();
+      fetchActivityStatus();
+      fetchClubs();
+    })();
+    return () => {
+      cancelled = true;
+    };
     // The summary toast used to be fired here too, but every fetch above is
     // async — at this point all four state arrays are still empty, so it
     // computed nothing. The dedicated effect below fires it once data arrives.
+    // Runs once on mount; the fetch helpers are recreated every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const showInitialFloatingNotifications = useCallback(() => {
@@ -219,7 +236,9 @@ export function useStudentDashboard() {
 
   useEffect(() => {
     const socket = socketRef.current;
-    if (!socket) return;
+    // Wait for the profile check: student is only set once the visitor is a
+    // logged-in, onboarded student, so these calls cannot fail with 401/403.
+    if (!socket || !student?.id) return;
 
     const joinedEventIds: (string | number)[] = [];
 
@@ -232,7 +251,7 @@ export function useStudentDashboard() {
     const fetchAndSubscribe = async () => {
       try {
         const res = await apiFetch(`${API_BASE}/api/student/event-capacity`, {});
-        const data = (await res.json()) || [];
+        const data = asArray<EventCapacity>(await res.json());
         setEvents(data);
 
         // BUG fix: the original was `data ?? data.forEach(...)` which is a no-op
@@ -320,15 +339,25 @@ export function useStudentDashboard() {
     };
   }, [student?.id]);
 
-  const fetchStudent = async () => {
+  const fetchStudent = async (): Promise<boolean> => {
     try {
       const res = await studentApi.profile();
+      if (res.status === 401 || res.status === 403) {
+        router.replace('/student-login');
+        return false;
+      }
       const data = await res.json();
+      if (data.onboarding_required) {
+        router.replace('/onboarding/student');
+        return false;
+      }
       setStudent(data);
       setUpdateName(data.name || '');
       setUpdatePic(data.profile_pic || '');
+      return true;
     } catch (err) {
       console.error('Failed to fetch student:', err);
+      return true;
     }
   };
 
@@ -336,7 +365,7 @@ export function useStudentDashboard() {
     try {
       const res = await studentApi.subscriptions();
       const data = await res.json();
-      setSubscriptions(data);
+      setSubscriptions(asArray(data));
     } catch (err) {
       console.error('Failed to fetch subscriptions:', err);
     }
@@ -384,7 +413,7 @@ export function useStudentDashboard() {
     try {
       const res = await apiFetch(`${API_BASE}/api/student/rsvps`, {});
       const data = await res.json();
-      setRsvps(data);
+      setRsvps(asArray(data));
     } catch (err) {
       console.error('Failed to fetch RSVPs:', err);
     }
@@ -484,7 +513,7 @@ export function useStudentDashboard() {
       const res = await apiFetch(`${API_BASE}/api/student/certificates`, {});
       const data = await res.json();
       console.log('Certificates fetched:', data);
-      setCertificates(data);
+      setCertificates(asArray(data));
     } catch (err) {
       console.error('Failed to fetch certificates:', err);
     }
@@ -494,7 +523,7 @@ export function useStudentDashboard() {
     try {
       const res = await apiFetch(`${API_BASE}/api/club/events/all`);
       const data = await res.json();
-      setAllEvents(data);
+      setAllEvents(asArray(data));
     } catch (err) {
       console.error('Failed to fetch all events:', err);
     }
@@ -516,7 +545,7 @@ export function useStudentDashboard() {
     try {
       const res = await apiFetch(`${API_BASE}/api/student/subscriptions/events`, {});
       const data = await res.json();
-      setSubscribedEvents(data);
+      setSubscribedEvents(asArray(data));
     } catch (err) {
       console.error('Failed to fetch subscribed events:', err);
     }
@@ -536,7 +565,7 @@ export function useStudentDashboard() {
     try {
       const res = await studentApi.notifications();
       const data: Notification[] = await res.json();
-      setNotifications(data);
+      setNotifications(asArray<Notification>(data));
     } catch (err) {
       console.error('Failed to fetch notifications', err);
     }
@@ -546,7 +575,7 @@ export function useStudentDashboard() {
     try {
       const res = await apiFetch(`${API_BASE}/api/club/`, {});
       const data = await res.json();
-      setClubs(data.clubs || data);
+      setClubs(asArray(data?.clubs ?? data));
     } catch (err) {
       console.error('Error fetching clubs:', err);
     }

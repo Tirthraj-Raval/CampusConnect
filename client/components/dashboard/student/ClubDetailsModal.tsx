@@ -4,7 +4,7 @@ import { Modal } from '../shared/Modal';
 
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import SafeHtml from '../../SafeHtml';
+import HtmlFrame from '../../HtmlFrame';
 import { X, ArrowLeft } from 'lucide-react';
 import { useDashboard } from './context';
 
@@ -112,7 +112,7 @@ export default function ClubDetailsModal() {
                 style={{ display: 'none' }}
                 className="bg-gray-50 rounded-2xl p-6 border border-gray-200"
               >
-                <SafeHtml className="prose max-w-none" html={selectedClub.about_html} />
+                <HtmlFrame title={`About ${selectedClub.name}`} html={selectedClub.about_html} />
               </div>
             </div>
           )}

@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useTabActive } from '../shared/RetainedTabs';
 
 import { FormField } from '../shared/FormField';
@@ -6,7 +7,6 @@ import { confirmAction } from '../shared/ConfirmDialog';
 
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import SafeHtml from '../../SafeHtml';
 import { apiFetch, API_BASE } from '../../../lib/api/http';
 import { useDashboard } from './context';
 
@@ -18,6 +18,7 @@ export default function SettingsTab() {
     committee,
     subscriptions,
     certificates,
+    clubData,
     clubSettings,
     setClubSettings,
     logout,
@@ -28,12 +29,33 @@ export default function SettingsTab() {
   } = useDashboard();
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
 
+  // The saved copy, to compare against and to reset to.
+  const saved = {
+    name: clubData?.name || '',
+    description: clubData?.description || '',
+    logo_url: clubData?.logo_url || '',
+  };
+  const infoDirty =
+    clubSettings.name !== saved.name ||
+    clubSettings.description !== saved.description ||
+    clubSettings.logo_url !== saved.logo_url;
+
+  const discardInfo = () => {
+    if (!confirmAction('Discard your unsaved changes?')) return;
+    setClubSettings({ ...clubSettings, ...saved });
+  };
+
   const handleUpdateClubSettings = async () => {
     try {
       const res = await apiFetch(`${API_BASE}/api/club/${clubId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(clubSettings),
+        // About HTML is edited on its own page (Edit About page below).
+        body: JSON.stringify({
+          name: clubSettings.name,
+          description: clubSettings.description,
+          logo_url: clubSettings.logo_url,
+        }),
       });
 
       if (res.ok) {
@@ -41,7 +63,8 @@ export default function SettingsTab() {
         fetchData();
         setIsSettingsModalOpen(false);
       } else {
-        showErrorToast('Failed to update club settings');
+        const data = await res.json().catch(() => null);
+        showErrorToast(data?.error || 'Failed to update club settings');
       }
     } catch (error) {
       console.error('Error updating club settings:', error);
@@ -150,30 +173,42 @@ export default function SettingsTab() {
             />
           </FormField>
 
-          <FormField
-            label={<>About (HTML)</>}
-            labelProps={{ className: 'block text-sm font-medium text-gray-700 mb-2' }}
-          >
-            <textarea
-              value={clubSettings.about_html}
-              onChange={(e) => setClubSettings({ ...clubSettings, about_html: e.target.value })}
-              rows={6}
-              className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
-            />
-            <div className="mt-4 p-4 border border-gray-300 rounded-lg bg-gray-50">
-              <h4 className="text-sm font-medium text-gray-700 mb-2">Preview:</h4>
-              <SafeHtml className="prose max-w-none" html={clubSettings.about_html} />
+          <div className="flex flex-wrap items-center justify-between gap-3 p-4 border border-gray-200 rounded-lg bg-gray-50">
+            <div>
+              <p className="text-sm font-medium text-gray-700">About page</p>
+              <p className="text-xs text-gray-500">
+                {clubSettings.about_html ? 'Written.' : 'Not written yet.'} Styled HTML with a guide, starter example
+                and live preview.
+              </p>
             </div>
-          </FormField>
+            <Link
+              href="/onboarding/club?step=about"
+              className="px-4 py-2 rounded-lg bg-white border border-gray-300 text-sm font-semibold text-gray-700 hover:bg-gray-100"
+            >
+              Edit About page
+            </Link>
+          </div>
 
-          <motion.button
-            onClick={handleUpdateClubSettings}
-            className="px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-500 text-white rounded-lg font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-          >
-            Save Changes
-          </motion.button>
+          <div className="flex flex-wrap items-center gap-3">
+            <motion.button
+              onClick={handleUpdateClubSettings}
+              disabled={!infoDirty}
+              className="px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-500 text-white rounded-lg font-semibold shadow-lg hover:shadow-xl transition-all duration-300 disabled:opacity-50 disabled:shadow-none"
+              whileHover={infoDirty ? { scale: 1.05 } : undefined}
+              whileTap={infoDirty ? { scale: 0.95 } : undefined}
+            >
+              Save Changes
+            </motion.button>
+            <button
+              type="button"
+              onClick={discardInfo}
+              disabled={!infoDirty}
+              className="px-6 py-3 rounded-lg font-semibold text-gray-600 border border-gray-300 hover:bg-gray-50 disabled:opacity-50"
+            >
+              Discard changes
+            </button>
+            {infoDirty && <span className="text-sm font-semibold text-amber-600">Unsaved changes</span>}
+          </div>
         </div>
       </motion.div>
 
@@ -184,6 +219,12 @@ export default function SettingsTab() {
       >
         <h3 className="text-xl font-bold text-gray-800 mb-6">Account Actions</h3>
         <div className="space-y-4">
+          <Link
+            href="/onboarding/club"
+            className="block w-full text-center px-6 py-3 bg-gradient-to-r from-emerald-500 to-sky-500 text-white rounded-lg font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
+          >
+            Edit club profile (logo, About page, committee, social links)
+          </Link>
           <motion.button
             onClick={logout}
             className="w-full px-6 py-3 bg-gradient-to-r from-gray-500 to-gray-600 text-white rounded-lg font-semibold shadow-lg hover:shadow-xl transition-all duration-300"

@@ -3,6 +3,12 @@ const router = express.Router();
 const pool = require('../utils/db');
 const {restrictTo, ensureAuthenticated} = require("../middlewares/auth");
 const verifyClubAccess = require('../middlewares/verifyClubAccess'); // Middleware to verify club access
+const identity = require('../utils/identity');
+const images = require('../services/storage/images');
+
+// Columns safe for public responses: no google_id, no login email.
+const PUBLIC_CLUB_COLUMNS = `id, name, description, logo_url, about_html, university_id, created_at,
+  social_links, setup_step, setup_completed_at`;
 
 // ✅ GET club by ID (used for dashboard, about page)
 router.get('/:clubId', async (req, res) => {
@@ -10,7 +16,7 @@ router.get('/:clubId', async (req, res) => {
 
   try {
     const result = await pool.query(
-      `SELECT id, name, description, logo_url, about_html, university_id, google_id, created_at
+      `SELECT ${PUBLIC_CLUB_COLUMNS}
        FROM clubs
        WHERE id = $1`,
       [clubId]
@@ -31,31 +37,99 @@ router.get('/:clubId', async (req, res) => {
 // ✅ PUT update club profile (logo, description, about_html, etc.)
 // Only the club account itself is allowed to edit its profile.
 // `about_html` is sanitized server-side (see utils/htmlSanitize.js).
-const { sanitizeRichHtml } = require('../utils/htmlSanitize');
+const { sanitizeRichHtml, sanitizeStyledHtml } = require('../utils/htmlSanitize');
+
+const ABOUT_HTML_LIMIT = 100000;
+
+// Partial update: only fields present in the body change (the old version
+// overwrote every column, so saving one field blanked the rest).
+async function updateClubFields(clubId, body) {
+  const sets = [];
+  const values = [];
+  const set = (column, value) => { values.push(value); sets.push(`${column} = $${values.length}`); };
+
+  if (identity.has(body, 'name')) set('name', identity.name(body.name));
+  if (identity.has(body, 'description')) {
+    const description = String(body.description ?? '').trim();
+    if (description.length > 1000) throw new identity.ValidationError('description', 'Keep the description under 1000 characters');
+    set('description', description || null);
+  }
+  if (identity.has(body, 'logo_url')) set('logo_url', identity.httpUrl(body.logo_url, 'logo_url'));
+  if (identity.has(body, 'about_html')) {
+    const html = body.about_html == null ? '' : String(body.about_html);
+    if (html.length > ABOUT_HTML_LIMIT) {
+      throw new identity.ValidationError('about_html', 'Keep the About page under 100,000 characters');
+    }
+    // Rendered in a sandboxed iframe, so a <style> block is allowed here.
+    set('about_html', html.trim() ? sanitizeStyledHtml(html) : null);
+  }
+  if (identity.has(body, 'social_links')) set('social_links', JSON.stringify(identity.socialLinks(body.social_links)));
+  // Progress only moves forward, so going back a step keeps the percentage.
+  if (identity.has(body, 'setup_step')) {
+    values.push(identity.setupStep(body.setup_step));
+    sets.push(`setup_step = GREATEST(setup_step, $${values.length})`);
+  }
+
+  if (sets.length) {
+    values.push(clubId);
+    await pool.query(`UPDATE clubs SET ${sets.join(', ')} WHERE id = $${values.length}`, values);
+  }
+  const { rows } = await pool.query(`SELECT ${PUBLIC_CLUB_COLUMNS} FROM clubs WHERE id = $1`, [clubId]);
+  return rows[0];
+}
 
 router.put('/:clubId', verifyClubAccess, async (req, res) => {
-  const clubId = req.params.clubId;
-  const { name, description, logo_url, about_html } = req.body;
-
-  const safeAboutHtml = about_html == null ? null : sanitizeRichHtml(about_html);
-
   try {
-    const result = await pool.query(
-      `UPDATE clubs
-       SET name = $1, description = $2, logo_url = $3, about_html = $4
-       WHERE id = $5
-       RETURNING *`,
-      [name, description, logo_url, safeAboutHtml, clubId]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Club not found' });
-    }
-
-    res.json({ success: true, club: result.rows[0] });
+    const club = await updateClubFields(req.params.clubId, req.body || {});
+    if (!club) return res.status(404).json({ error: 'Club not found' });
+    res.json({ success: true, club });
   } catch (err) {
-    console.error('Error updating club profile:', err);
-    res.status(500).json({ error: 'Server error' });
+    identity.sendError(res, err, 'Could not update club profile');
+  }
+});
+
+// ---- Setup wizard (/onboarding/club) ---------------------------------------
+// Autosave for any wizard step. Same fields as the profile update.
+router.put('/:clubId/setup', verifyClubAccess, async (req, res) => {
+  try {
+    res.json(await updateClubFields(req.params.clubId, req.body || {}));
+  } catch (err) {
+    identity.sendError(res, err, 'Could not save setup');
+  }
+});
+
+router.post('/:clubId/setup/publish', verifyClubAccess, async (req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT name, description FROM clubs WHERE id = $1', [req.params.clubId]);
+    if (!rows[0]) return res.status(404).json({ error: 'Club not found' });
+    if (identity.blank(rows[0].description)) {
+      return res.status(400).json({ error: 'Add a short description before publishing', field: 'description' });
+    }
+    await pool.query(
+      `UPDATE clubs SET setup_completed_at = COALESCE(setup_completed_at, now()), setup_step = ${identity.CLUB_SETUP_STEPS}
+        WHERE id = $1`,
+      [req.params.clubId]
+    );
+    const club = await pool.query(`SELECT ${PUBLIC_CLUB_COLUMNS} FROM clubs WHERE id = $1`, [req.params.clubId]);
+    res.json(club.rows[0]);
+  } catch (err) {
+    identity.sendError(res, err, 'Could not publish club');
+  }
+});
+
+router.post('/:clubId/logo', verifyClubAccess, images.parseImage, async (req, res) => {
+  try {
+    const url = await images.saveImage('clubs', req.params.clubId, req.file.buffer);
+    const { rows } = await pool.query(
+      'UPDATE clubs c SET logo_url = $1 FROM clubs old WHERE c.id = old.id AND c.id = $2 RETURNING old.logo_url AS previous',
+      [url, req.params.clubId]
+    );
+    await images.removeImageByUrl(rows[0]?.previous);
+    const club = await pool.query(`SELECT ${PUBLIC_CLUB_COLUMNS} FROM clubs WHERE id = $1`, [req.params.clubId]);
+    res.json(club.rows[0]);
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    identity.sendError(res, err, 'Could not upload logo');
   }
 });
 
@@ -232,12 +306,15 @@ router.delete('/:clubId/events/:eventId', verifyClubAccess, async (req, res) => 
 // Directory lookup used by the club dashboard when appointing committee
 // members. Returns names and email addresses, so it requires a session — it
 // was previously open, which let anyone enumerate a university's students.
-router.get('/users/search', ensureAuthenticated, async (req, res) => {
-  const { q, universityId } = req.query;
+// Only club accounts may search, and only inside their own university: the
+// universityId query parameter used to be trusted, so any logged-in user could
+// list names and emails from any university.
+router.get('/users/search', ensureAuthenticated, restrictTo('club'), async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const universityId = req.user.university_id;
 
-  if (!q || !universityId) {
-    return res.status(400).json({ error: 'Missing query or universityId' });
-  }
+  if (!q) return res.status(400).json({ error: 'Missing query' });
+  if (!universityId) return res.json([]);
 
   try {
     const result = await pool.query(
@@ -245,7 +322,8 @@ router.get('/users/search', ensureAuthenticated, async (req, res) => {
       SELECT id, name, email, profile_pic 
       FROM users 
       WHERE university_id = $1 
-        AND (name ILIKE $2 OR email ILIKE $2)
+        AND role = 'student'
+        AND (name ILIKE $2 OR email ILIKE $2 OR roll_number ILIKE $2)
       LIMIT 10
       `,
       [universityId, `%${q}%`]
@@ -279,8 +357,9 @@ router.get('/', async (req, res) => {
     // `clubs` also holds `google_id` and the club's login `email`, neither of
     // which belongs in a public directory response.
     const { rows } = await pool.query(`
-      SELECT id, name, description, logo_url, about_html, university_id, created_at
+      SELECT id, name, description, logo_url, about_html, university_id, created_at, social_links
       FROM clubs
+      WHERE setup_completed_at IS NOT NULL
       ORDER BY created_at DESC
     `);
 
@@ -312,7 +391,6 @@ router.get('/events/all', async (req, res) => {
 // Search events by name and date
 router.get('/events/search', async (req, res) => {
   const { query } = req.query;
-  console.log("Search query received:", query);
 
   if (!query || query.trim() === '') {
     return res.json([]);
@@ -322,7 +400,7 @@ router.get('/events/search', async (req, res) => {
     const result = await pool.query(
       `
       SELECT * FROM events 
-      WHERE LOWER(title) LIKE LOWER($1)
+      WHERE status = 'Published' AND LOWER(title) LIKE LOWER($1)
       ORDER BY event_date DESC
       `,
       [`%${query}%`]
@@ -370,7 +448,7 @@ router.get('/clubs/search', async (req, res) => {
     const result = await pool.query(
       `SELECT id, name, description, logo_url, about_html, university_id, created_at
          FROM clubs
-        WHERE LOWER(name) LIKE $1
+        WHERE LOWER(name) LIKE $1 AND setup_completed_at IS NOT NULL
         ORDER BY name LIMIT 20`,
       [searchText]
     );
