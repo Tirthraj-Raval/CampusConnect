@@ -18,6 +18,7 @@ const clubAuthRoutes = require('../routes/clubAuth');
 
 const analyticsRoutes = require("../routes/analytics");
 const committeeRoutes = require("../routes/committee");
+const activityRoutes = require("../routes/activity");
 const feedbackRoutes = require("../routes/feedback");
 const notificationsRoutes = require("../routes/notifications");
 const certificatesRoutes = require("../routes/certificates");
@@ -113,6 +114,7 @@ app.use('/auth/club', clubAuthRoutes);
 // Dashboard routes
 app.use("/api/clubs", analyticsRoutes);
 app.use("/api/clubs", committeeRoutes);
+app.use("/api/clubs", activityRoutes);
 app.use('/api/clubs', rsvpsRoutes);
 app.use("/api/clubs", feedbackRoutes);
 app.use("/api/clubs", notificationsRoutes);

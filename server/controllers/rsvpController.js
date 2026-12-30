@@ -1,7 +1,6 @@
 const pool = require('../utils/db');
-const { createObjectCsvWriter } = require('csv-writer');
-const fs = require('fs');
-const path = require('path');
+const { sendCsv } = require('../utils/csv');
+const { audit } = require('../services/audit');
 
 exports.getActiveEventRSVPs = async (req, res) => {
   const { clubId } = req.params;
@@ -33,36 +32,41 @@ exports.getActiveEventRSVPs = async (req, res) => {
 
 
 
+// Attendee list for one of this club's events. The event must belong to the
+// club in the path (before, any club could download any event's attendees by
+// id). Exports of student contact details are recorded in the audit log.
 exports.downloadRSVPsByEvent = async (req, res) => {
   const { clubId } = req.params;
-  const { eventId } = req.query; // ✅ Fix: read from query string
+  const eventId = String(req.query.eventId ?? req.params.eventId ?? '');
 
-  if (!eventId || isNaN(eventId)) {
+  if (!/^\d{1,10}$/.test(eventId)) {
     return res.status(400).json({ error: 'Invalid or missing eventId' });
   }
 
   try {
+    const event = await pool.query('SELECT title FROM events WHERE id = $1 AND club_id = $2', [eventId, clubId]);
+    if (!event.rows[0]) return res.status(404).json({ error: 'Event not found for this club' });
+
     const result = await pool.query(`
       SELECT s.name, s.email, r.rsvp_time
       FROM rsvps r
       JOIN users s ON s.id = r.user_id
       WHERE r.event_id = $1
-    `, [parseInt(eventId)]); // ✅ Ensure it's an integer
+      ORDER BY r.rsvp_time
+    `, [eventId]);
 
-    const csvWriter = createObjectCsvWriter({
-      path: 'event_rsvps.csv',
-      header: [
-        { id: 'name', title: 'Name' },
-        { id: 'email', title: 'Email' },
-        { id: 'rsvp_time', title: 'RSVP Time' },
-      ],
+    await audit(req, {
+      action: 'rsvp.export', targetType: 'event', targetId: eventId, clubId, label: event.rows[0].title,
+      after: { rows: result.rows.length },
     });
-
-    await csvWriter.writeRecords(result.rows);
-    res.download('event_rsvps.csv');
+    sendCsv(res, `rsvps-event-${eventId}.csv`, [
+      { key: 'name', title: 'Name' },
+      { key: 'email', title: 'Email' },
+      { key: 'rsvp_time', title: 'RSVP Time' },
+    ], result.rows);
   } catch (err) {
     console.error('Download error:', err);
-    res.status(500).json({ error: 'Server error' });
+    res.status(500).json({ error: 'Could not export RSVPs' });
   }
 };
 
@@ -76,22 +80,23 @@ exports.downloadAllRSVPs = async (req, res) => {
       JOIN users s ON s.id = r.user_id
       JOIN events e ON e.id = r.event_id
       WHERE e.club_id = $1
+      ORDER BY e.event_date DESC, r.rsvp_time
     `, [clubId]);
 
-    const csvWriter = createObjectCsvWriter({
-      path: 'all_rsvps.csv',
-      header: [
-        { id: 'event_name', title: 'Event' },
-        { id: 'name', title: 'Name' },
-        { id: 'email', title: 'Email' },
-        { id: 'created_at', title: 'RSVP Time' },
-      ],
+    await audit(req, {
+      action: 'rsvp.export', targetType: 'club', targetId: clubId, clubId,
+      after: { rows: result.rows.length },
     });
-
-    await csvWriter.writeRecords(result.rows);
-    res.download('all_rsvps.csv');
+    // The RSVP Time column read a field the query never returned, so it was
+    // always empty.
+    sendCsv(res, 'rsvps-all-events.csv', [
+      { key: 'event_name', title: 'Event' },
+      { key: 'name', title: 'Name' },
+      { key: 'email', title: 'Email' },
+      { key: 'rsvp_time', title: 'RSVP Time' },
+    ], result.rows);
   } catch (err) {
     console.error('All RSVPs download error:', err);
-    res.status(500).json({ error: 'Server error' });
+    res.status(500).json({ error: 'Could not export RSVPs' });
   }
 };

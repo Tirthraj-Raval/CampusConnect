@@ -133,6 +133,9 @@ function sendError(res, err, fallback) {
     return res.status(409).json({ error: 'This roll number is already registered', field: 'roll_number' });
   }
   if (err?.code === '23514') return res.status(400).json({ error: 'Some values are not valid' });
+  // Raised by the enforce_same_university trigger (sql/05_committee_audit.sql).
+  if (err?.code === 'CC403') return res.status(403).json({ error: 'That belongs to a different university' });
+  if (err?.status === 403 || err?.status === 404) return res.status(err.status).json({ error: err.message });
   console.error(fallback, err);
   return res.status(500).json({ error: fallback });
 }

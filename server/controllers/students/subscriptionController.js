@@ -3,6 +3,11 @@ const {
   broadcastNewSubscription,
   broadcastSubscriptionRemoved,
 } = require('../../utils/realtime');
+const { audit } = require('../../services/audit');
+const { sendError } = require('../../utils/identity');
+
+const CLUB_LIST_COLUMNS = `clubs.id, clubs.name, clubs.description, clubs.logo_url, clubs.about_html,
+  clubs.university_id, clubs.created_at, clubs.social_links`;
 
 exports.subscribeClub = async (req, res) => {
   const studentId = req.user.id;
@@ -13,21 +18,32 @@ exports.subscribeClub = async (req, res) => {
   // path parameter since that is what the route advertises.
   const club_id = req.params.club_id || req.body?.club_id;
 
-  if (!club_id) {
+  if (!club_id || !/^[0-9a-f-]{36}$/i.test(String(club_id))) {
     return res.status(400).json({ message: 'club_id is required' });
   }
 
   try {
-    // club_subscriptions now carries UNIQUE(user_id, club_id) from the hotfix
-    // migration. Previously this INSERT had no conflict handling and no
-    // try/catch at all, so a double-click raised an unhandled unique violation
-    // and rejected the request promise.
-    const result = await db.query(
-      `INSERT INTO club_subscriptions (user_id, club_id)
-       VALUES ($1, $2)
-       ON CONFLICT (user_id, club_id) DO NOTHING`,
-      [studentId, club_id]
-    );
+    // Only published clubs of the student's own university can be followed.
+    // club_subscriptions carries UNIQUE(user_id, club_id), so a double-click
+    // is a no-op rather than an error.
+    const result = await db.transaction(async (client) => {
+      const club = await client.query(
+        'SELECT id FROM clubs WHERE id = $1 AND university_id = $2 AND setup_completed_at IS NOT NULL',
+        [club_id, req.universityId]
+      );
+      if (!club.rows[0]) return null;
+      const inserted = await client.query(
+        `INSERT INTO club_subscriptions (user_id, club_id)
+         VALUES ($1, $2)
+         ON CONFLICT (user_id, club_id) DO NOTHING`,
+        [studentId, club_id]
+      );
+      if (inserted.rowCount) {
+        await audit(req, { action: 'subscription.create', targetType: 'club', targetId: club_id, clubId: club_id }, client);
+      }
+      return inserted;
+    });
+    if (!result) return res.status(404).json({ message: 'Club not found' });
 
     // Only announce genuinely new subscriptions, so a repeated click does not
     // spam the club dashboard with duplicate toasts.
@@ -41,8 +57,7 @@ exports.subscribeClub = async (req, res) => {
 
     res.json({ message: 'Subscribed' });
   } catch (error) {
-    console.error('Error subscribing to club:', error);
-    res.status(500).json({ message: 'Internal server error' });
+    sendError(res, error, 'Could not follow this club');
   }
 };
 
@@ -51,10 +66,17 @@ exports.unsubscribeClub = async (req, res) => {
   const clubId = req.params.clubId;
 
   try {
-    const result = await db.query(
-      'DELETE FROM club_subscriptions WHERE user_id = $1 AND club_id = $2',
-      [userId, clubId]
-    );
+    if (!/^[0-9a-f-]{36}$/i.test(String(clubId))) return res.status(404).json({ message: 'Club not found' });
+    const result = await db.transaction(async (client) => {
+      const deleted = await client.query(
+        'DELETE FROM club_subscriptions WHERE user_id = $1 AND club_id = $2',
+        [userId, clubId]
+      );
+      if (deleted.rowCount) {
+        await audit(req, { action: 'subscription.delete', targetType: 'club', targetId: clubId, clubId }, client);
+      }
+      return deleted;
+    });
 
     if (result.rowCount > 0) {
       broadcastSubscriptionRemoved(req, { clubId, userId });
@@ -69,12 +91,17 @@ exports.unsubscribeClub = async (req, res) => {
 
 exports.getSubscriptions = async (req, res) => {
   const userId = req.user.id;
-  const result = await db.query(`
-    SELECT clubs.* FROM clubs
-    JOIN club_subscriptions ON clubs.id = club_subscriptions.club_id
-    WHERE club_subscriptions.user_id = $1
-  `, [userId]);
-  res.json(result.rows);
+  try {
+    // Explicit columns: clubs.* sent each club's login email and Google id.
+    const result = await db.query(`
+      SELECT ${CLUB_LIST_COLUMNS} FROM clubs
+      JOIN club_subscriptions ON clubs.id = club_subscriptions.club_id
+      WHERE club_subscriptions.user_id = $1
+    `, [userId]);
+    res.json(result.rows);
+  } catch (error) {
+    sendError(res, error, 'Could not load your clubs');
+  }
 };
 
 // controller: controllers/clubController.js

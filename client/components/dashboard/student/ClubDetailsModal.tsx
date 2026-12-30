@@ -5,6 +5,7 @@ import { Modal } from '../shared/Modal';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import HtmlFrame from '../../HtmlFrame';
+import MemberGallery from '../../committee/MemberGallery';
 import { X, ArrowLeft } from 'lucide-react';
 import { useDashboard } from './context';
 
@@ -116,6 +117,10 @@ export default function ClubDetailsModal() {
               </div>
             </div>
           )}
+
+          <div className="mt-8">
+            <MemberGallery clubId={selectedClub.id} aboutHtml={selectedClub.about_html} />
+          </div>
         </div>
       )}
     </Modal>

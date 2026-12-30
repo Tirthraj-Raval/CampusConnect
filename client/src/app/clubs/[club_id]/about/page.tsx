@@ -3,6 +3,7 @@
 import { use } from 'react';
 import React, { useEffect, useState } from 'react';
 import HtmlFrame from '../../../../../components/HtmlFrame';
+import MemberGallery from '../../../../../components/committee/MemberGallery';
 
 interface Club {
   id: string;
@@ -108,6 +109,10 @@ const ClubDashboard = ({ params }: { params: Promise<{ club_id: string }> }) => 
       <HtmlFrame title={`About ${club.name}`} html={club.about_html} clubId={club.id} />
     </div>
   )}
+
+  <div className="mt-8">
+    <MemberGallery clubId={club.id} aboutHtml={club.about_html} />
+  </div>
 </div>
 
 

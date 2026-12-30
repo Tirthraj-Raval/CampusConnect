@@ -2,6 +2,12 @@ const db = require('../../utils/db');
 
 const identity = require('../../utils/identity');
 const images = require('../../services/storage/images');
+const { audit } = require('../../services/audit');
+
+// Students' personal details (phone, roll number...) are kept out of the audit
+// log on purpose: it records which fields changed, not their values, so the
+// log holds nothing personal once an account is deleted.
+const PROFILE_FIELDS = ['name', 'roll_number', 'year', 'program', 'phone', 'profile_pic'];
 
 const PROFILE_COLUMNS = `id, name, email, profile_pic, university_id, roll_number, year, program, phone,
   onboarding_completed_at`;
@@ -57,7 +63,18 @@ exports.updateStudentProfile = async (req, res) => {
 
     if (sets.length) {
       values.push(req.user.id);
-      await db.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $${values.length}`, values);
+      await db.transaction(async (client) => {
+        const before = (await client.query('SELECT * FROM users WHERE id = $1 FOR UPDATE', [req.user.id])).rows[0];
+        const after = (await client.query(
+          `UPDATE users SET ${sets.join(', ')} WHERE id = $${values.length} RETURNING *`, values
+        )).rows[0];
+        const fields = PROFILE_FIELDS.filter((key) => String(before?.[key] ?? '') !== String(after?.[key] ?? ''));
+        if (fields.length) {
+          await audit(req, {
+            action: 'student.profile_update', targetType: 'user', targetId: req.user.id, after: { fields },
+          }, client);
+        }
+      });
     }
     res.json(await loadProfile(req.user.id));
   } catch (err) {
@@ -72,7 +89,13 @@ exports.completeOnboarding = async (req, res) => {
     if (profile.missing_fields.length) {
       return res.status(400).json({ error: 'Please fill in the required fields', missing: profile.missing_fields });
     }
-    await db.query('UPDATE users SET onboarding_completed_at = COALESCE(onboarding_completed_at, now()) WHERE id = $1', [req.user.id]);
+    await db.transaction(async (client) => {
+      const { rowCount } = await client.query(
+        'UPDATE users SET onboarding_completed_at = now() WHERE id = $1 AND onboarding_completed_at IS NULL',
+        [req.user.id]
+      );
+      if (rowCount) await audit(req, { action: 'student.onboarding_complete', targetType: 'user', targetId: req.user.id }, client);
+    });
     res.json(await loadProfile(req.user.id));
   } catch (err) {
     identity.sendError(res, err, 'Could not finish onboarding');
@@ -82,11 +105,17 @@ exports.completeOnboarding = async (req, res) => {
 exports.uploadPhoto = async (req, res) => {
   try {
     const url = await images.saveImage('users', req.user.id, req.file.buffer);
-    const { rows } = await db.query(
-      'UPDATE users u SET profile_pic = $1 FROM users old WHERE u.id = old.id AND u.id = $2 RETURNING old.profile_pic AS previous',
-      [url, req.user.id]
-    );
-    await images.removeImageByUrl(rows[0]?.previous);
+    const previous = await db.transaction(async (client) => {
+      const { rows } = await client.query(
+        'UPDATE users u SET profile_pic = $1 FROM users old WHERE u.id = old.id AND u.id = $2 RETURNING old.profile_pic AS previous',
+        [url, req.user.id]
+      );
+      await audit(req, {
+        action: 'student.profile_update', targetType: 'user', targetId: req.user.id, after: { fields: ['profile_pic'] },
+      }, client);
+      return rows[0]?.previous;
+    });
+    await images.removeImageByUrl(previous);
     res.json(await loadProfile(req.user.id));
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message });
@@ -109,7 +138,11 @@ exports.getPrograms = async (req, res) => {
 
 exports.deleteStudentAccount = async (req, res) => {
   try {
-    const { rows } = await db.query('DELETE FROM users WHERE id = $1 RETURNING profile_pic', [req.user.id]);
+    const rows = await db.transaction(async (client) => {
+      const deleted = await client.query('DELETE FROM users WHERE id = $1 RETURNING profile_pic', [req.user.id]);
+      await audit(req, { action: 'student.account_delete', targetType: 'user', targetId: req.user.id }, client);
+      return deleted.rows;
+    });
     await images.removeImageByUrl(rows[0]?.profile_pic);
     // End the session too, otherwise the browser keeps a cookie for a deleted user.
     req.logout(() => {
@@ -138,7 +171,7 @@ exports.globalSearch = async (req, res) => {
     const uniRes = await db.query(universityQuery, [userId]);
     const universityId = uniRes.rows[0]?.university_id;
 
-    const searchTerm = `%${query.trim().toLowerCase()}%`;
+    const searchTerm = `%${query.trim().toLowerCase().replace(/[\\%_]/g, '\\$&')}%`;
 
     const results = {};
 
@@ -148,10 +181,12 @@ exports.globalSearch = async (req, res) => {
         SELECT id, name, logo_url, description
         FROM clubs
         WHERE setup_completed_at IS NOT NULL
+          AND university_id = $2
           AND (LOWER(name) LIKE $1 OR LOWER(description) LIKE $1)
         LIMIT 10
       `;
-      const clubsRes = await db.query(clubsQuery, [searchTerm]);
+      // Own university only (tenant guard); -1 matches nothing.
+      const clubsRes = await db.query(clubsQuery, [searchTerm, universityId ?? -1]);
       results.clubs = clubsRes.rows;
     }
 
@@ -176,11 +211,12 @@ exports.globalSearch = async (req, res) => {
         FROM events e
         JOIN clubs c ON c.id = e.club_id
         WHERE e.status = 'Published'
+          AND c.university_id = $2
           AND (LOWER(e.title) LIKE $1 OR LOWER(e.description) LIKE $1)
         ORDER BY e.event_date DESC
         LIMIT 10
       `;
-      const eventsRes = await db.query(eventsQuery, [searchTerm]);
+      const eventsRes = await db.query(eventsQuery, [searchTerm, universityId ?? -1]);
       results.events = eventsRes.rows;
     }
 

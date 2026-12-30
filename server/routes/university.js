@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const sanitizeHtml = require('sanitize-html');
 const checkSuperadminEmail = require('../middlewares/checkSuperAdminEmail');
 const { isClubEmailForUniversity } = require('../utils/identity');
+const { audit } = require('../services/audit');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 
@@ -42,11 +43,18 @@ router.post('/', checkSuperadminEmail, async (req, res) => {
   }
 
   try {
-    const result = await pool.query(`
-      INSERT INTO universities (name, domain, logo_url, description)
-      VALUES ($1, $2, $3, $4)
-      RETURNING *
-    `, [name, domain, logo_url, description]);
+    const result = await pool.transaction(async (client) => {
+      const created = await client.query(`
+        INSERT INTO universities (name, domain, logo_url, description)
+        VALUES ($1, $2, $3, $4)
+        RETURNING *
+      `, [name, domain, logo_url, description]);
+      await audit(req, {
+        action: 'university.create', targetType: 'university', targetId: created.rows[0].id,
+        universityId: created.rows[0].id, after: { name, domain },
+      }, client);
+      return created;
+    });
 
     res.status(201).json({ message: 'University created', university: result.rows[0] });
   } catch (err) {
@@ -81,15 +89,20 @@ router.post('/:id/upload-students', checkSuperadminEmail, upload.single('csv'), 
           const uuid = generateUUIDFromGoogleId(email);
           const profile_pic = getGravatar(email);
 
-          await pool.query(`
+          const result = await pool.query(`
             INSERT INTO users (id, name, email, profile_pic, role, university_id)
             VALUES ($1, $2, $3, $4, 'student', $5)
             ON CONFLICT (email) DO NOTHING
           `, [uuid, name, email, profile_pic, university_id]);
 
-          inserted++;
+          // Existing emails are skipped, so count only real inserts.
+          inserted += result.rowCount;
         }
 
+        await audit(req, {
+          action: 'university.students_import', targetType: 'university', targetId: university_id,
+          universityId: Number(university_id) || null, after: { rows: students.length, inserted },
+        });
 
         res.status(200).json({ message: `${inserted} students uploaded successfully` });
       } catch (err) {
@@ -187,6 +200,10 @@ router.post('/:id/upload-clubs', checkSuperadminEmail, upload.single('csv'), asy
           else skipped++;
         }
 
+        await audit(req, {
+          action: 'university.clubs_import', targetType: 'university', targetId: university_id,
+          universityId: Number(university_id) || null, after: { rows: clubs.length, inserted, skipped },
+        });
         return res.status(200).json({
           message: `${inserted} clubs uploaded successfully, ${skipped} skipped.`,
           rejected,
