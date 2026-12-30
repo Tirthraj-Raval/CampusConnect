@@ -167,7 +167,7 @@ export default function ClubsTab() {
             {selectedClub.about_html && (
               <div className="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-2xl p-6 border border-blue-200">
                 <h3 className="text-xl font-bold text-gray-800 mb-4">About This Club</h3>
-                <HtmlFrame title={`About ${selectedClub.name}`} html={selectedClub.about_html} />
+                <HtmlFrame title={`About ${selectedClub.name}`} html={selectedClub.about_html} clubId={selectedClub.id} />
               </div>
             )}
           </motion.div>

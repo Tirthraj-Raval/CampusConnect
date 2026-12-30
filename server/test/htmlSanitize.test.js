@@ -43,3 +43,15 @@ test('a closing style tag inside CSS cannot break out', () => {
 test('the normal sanitizer still removes <style> for HTML shown in the page', () => {
   assert.equal(sanitizeRichHtml('<style>body{display:none}</style><p>x</p>'), '<p>x</p>');
 });
+
+test('Google Fonts imports with several weights stay intact', () => {
+  const css = "@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&family=Lato&display=swap');.a{color:red}";
+  assert.equal(sanitizeStyledHtml(`<style>${css}</style>`), `<style>${css}</style>`);
+});
+
+test('template tokens survive sanitising so they can be filled in later', () => {
+  const html = sanitizeStyledHtml('<img src="{{club.logo_url}}" alt=""><a href="{{event.register_url}}">Go</a><h1>{{club.name}}</h1>');
+  assert.match(html, /src="\{\{club\.logo_url\}\}"/);
+  assert.match(html, /href="\{\{event\.register_url\}\}"/);
+  assert.match(html, /<h1>\{\{club\.name\}\}<\/h1>/);
+});

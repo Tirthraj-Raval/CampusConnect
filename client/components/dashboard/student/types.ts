@@ -49,6 +49,7 @@ export type Club = {
 
 export type Event = {
   id: string;
+  club_id?: string;
   title: string;
   description: string;
   date: string;

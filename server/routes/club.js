@@ -10,6 +10,41 @@ const images = require('../services/storage/images');
 const PUBLIC_CLUB_COLUMNS = `id, name, description, logo_url, about_html, university_id, created_at,
   social_links, setup_step, setup_completed_at`;
 
+// Data for template tokens ({{club.name}}, {{club.members}}, ...) in About and
+// event pages. Public, so it returns only what those pages show: no emails or
+// ids for members. Unpublished clubs are visible to themselves only (preview).
+// Phase 5 replaces the committee source with club_members.
+router.get('/:clubId/template-context', async (req, res) => {
+  const { clubId } = req.params;
+  if (!/^[0-9a-f-]{36}$/i.test(clubId)) return res.status(404).json({ error: 'Club not found' });
+  try {
+    const club = await pool.query(
+      'SELECT id, name, description, logo_url, setup_completed_at FROM clubs WHERE id = $1',
+      [clubId]
+    );
+    const row = club.rows[0];
+    const isOwner = req.user?.type === 'club' && String(req.user.id).toLowerCase() === clubId.toLowerCase();
+    if (!row || (!row.setup_completed_at && !isOwner)) return res.status(404).json({ error: 'Club not found' });
+
+    const members = await pool.query(
+      `SELECT u.name, u.profile_pic AS photo, c.role
+         FROM club_committee_members c
+         JOIN users u ON u.id = c.user_id
+        WHERE c.club_id = $1
+        ORDER BY CASE lower(c.role) WHEN 'secretary' THEN 0 WHEN 'editor' THEN 1 ELSE 2 END, c.joined_at, u.name`,
+      [clubId]
+    );
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      club: { id: row.id, name: row.name, description: row.description, logo_url: row.logo_url },
+      members: members.rows,
+    });
+  } catch (err) {
+    console.error('Template context error:', err);
+    res.status(500).json({ error: 'Could not load club details' });
+  }
+});
+
 // ✅ GET club by ID (used for dashboard, about page)
 router.get('/:clubId', async (req, res) => {
   const clubId = req.params.clubId;
@@ -37,7 +72,7 @@ router.get('/:clubId', async (req, res) => {
 // ✅ PUT update club profile (logo, description, about_html, etc.)
 // Only the club account itself is allowed to edit its profile.
 // `about_html` is sanitized server-side (see utils/htmlSanitize.js).
-const { sanitizeRichHtml, sanitizeStyledHtml } = require('../utils/htmlSanitize');
+const { sanitizeStyledHtml } = require('../utils/htmlSanitize');
 
 const ABOUT_HTML_LIMIT = 100000;
 
@@ -197,18 +232,48 @@ router.get('/:clubId/subscriptions', verifyClubAccess, async (req, res) => {
 });
 
 
+// Single event lookups used to return drafts to anyone who guessed an id.
+// Drafts are now visible only to the club that owns them.
+async function findVisibleEvent(req, eventId, clubId) {
+  if (!/^\d{1,10}$/.test(String(eventId))) return null;
+  if (clubId && !/^[0-9a-f-]{36}$/i.test(clubId)) return null;
+  const ownClubId = req.user?.type === 'club' ? req.user.id : null;
+  const values = [eventId, ownClubId];
+  let sql = `SELECT e.*, c.name AS club_name FROM events e JOIN clubs c ON c.id = e.club_id
+              WHERE e.id = $1 AND (e.status <> 'Draft' OR e.club_id = $2)`;
+  if (clubId) {
+    values.push(clubId);
+    sql += ' AND e.club_id = $3';
+  }
+  const { rows } = await pool.query(sql, values);
+  return rows[0] || null;
+}
+
+// Event pages use the same styled HTML as About pages (sandboxed iframe on the
+// client). is_custom_html simply follows whether there is any HTML: the form
+// never sent that flag, so custom HTML used to be dropped on every save.
+function eventHtml(value) {
+  const html = typeof value === 'string' ? value : '';
+  if (html.length > ABOUT_HTML_LIMIT) {
+    throw new identity.ValidationError('custom_html', 'Keep the event page under 100,000 characters');
+  }
+  return html.trim() ? sanitizeStyledHtml(html) : null;
+}
+
 // Create new event for club — must be the club account itself.
-// If `is_custom_html`, sanitize `custom_html` before storing.
 router.post('/:clubId/events', verifyClubAccess, async (req, res) => {
   const clubId = req.params.clubId;
   const {
     title, description, event_date, max_capacity, location, status, poster_url,
-    is_custom_html, custom_html,
+    custom_html,
   } = req.body;
 
-  const safeCustomHtml = is_custom_html && custom_html
-    ? sanitizeRichHtml(custom_html)
-    : null;
+  let safeCustomHtml;
+  try {
+    safeCustomHtml = eventHtml(custom_html);
+  } catch (err) {
+    return identity.sendError(res, err, 'Could not save event');
+  }
 
   try {
     const result = await pool.query(`
@@ -220,7 +285,7 @@ router.post('/:clubId/events', verifyClubAccess, async (req, res) => {
       RETURNING *
     `, [
       clubId, title, description, event_date, max_capacity, location,
-      status, poster_url, Boolean(is_custom_html), safeCustomHtml,
+      status, poster_url, Boolean(safeCustomHtml), safeCustomHtml,
     ]);
 
     res.status(201).json(result.rows[0]);
@@ -232,10 +297,14 @@ router.post('/:clubId/events', verifyClubAccess, async (req, res) => {
 
 // GET single event by ID
 router.get('/:clubId/events/:eventId', async (req, res) => {
-  const { eventId } = req.params;
-  const result = await pool.query('SELECT * FROM events WHERE id = $1', [eventId]);
-  if (result.rows.length === 0) return res.status(404).json({ error: 'Event not found' });
-  res.json(result.rows[0]);
+  try {
+    const event = await findVisibleEvent(req, req.params.eventId, req.params.clubId);
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    res.json(event);
+  } catch (err) {
+    console.error('Get event error:', err);
+    res.status(500).json({ error: 'Could not load event' });
+  }
 });
 
 // PUT (edit) event
@@ -243,12 +312,15 @@ router.put('/:clubId/events/:eventId', verifyClubAccess, async (req, res) => {
   const { eventId } = req.params;
   const {
     title, description, event_date, max_capacity, location, status, poster_url,
-    is_custom_html, custom_html,
+    custom_html,
   } = req.body;
 
-  const safeCustomHtml = is_custom_html && custom_html
-    ? sanitizeRichHtml(custom_html)
-    : null;
+  let safeCustomHtml;
+  try {
+    safeCustomHtml = eventHtml(custom_html);
+  } catch (err) {
+    return identity.sendError(res, err, 'Could not save event');
+  }
 
   // Scope the UPDATE to the club from the verified session as well as the
   // event id. Without the club_id predicate, a club account could edit another
@@ -264,7 +336,7 @@ router.put('/:clubId/events/:eventId', verifyClubAccess, async (req, res) => {
        RETURNING *
     `, [
       title, description, event_date, max_capacity, location, status, poster_url,
-      Boolean(is_custom_html), safeCustomHtml, eventId, req.params.clubId,
+      Boolean(safeCustomHtml), safeCustomHtml, eventId, req.params.clubId,
     ]);
 
     if (result.rows.length === 0) {
@@ -415,19 +487,10 @@ router.get('/events/search', async (req, res) => {
 
 
 router.get('/events/:eventId', async (req, res) => {
-  const { eventId } = req.params;
-
   try {
-    const result = await pool.query(
-      `SELECT * FROM events WHERE id = $1`,
-      [eventId]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Event not found' });
-    }
-
-    res.json(result.rows[0]);
+    const event = await findVisibleEvent(req, req.params.eventId);
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    res.json(event);
   } catch (err) {
     console.error('Error fetching event by ID:', err);
     res.status(500).json({ error: 'Server error' });

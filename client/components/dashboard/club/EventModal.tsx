@@ -5,7 +5,7 @@ import { FormField } from '../shared/FormField';
 
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import SafeHtml from '../../SafeHtml';
+import PageEditor from '../../templates/PageEditor';
 import type { Event } from './types';
 import { apiFetch, API_BASE } from '../../../lib/api/http';
 import { useDashboard } from './context';
@@ -56,7 +56,8 @@ export default function EventModal() {
           poster_url: '',
         });
       } else {
-        showErrorToast('Failed to create event');
+        const data = await res.json().catch(() => null);
+        showErrorToast(data?.error || 'Failed to create event');
       }
     } catch (error) {
       console.error('Error creating event:', error);
@@ -78,7 +79,8 @@ export default function EventModal() {
         setIsEventModalOpen(false);
         setSelectedEvent(null);
       } else {
-        showErrorToast('Failed to update event');
+        const data = await res.json().catch(() => null);
+        showErrorToast(data?.error || 'Failed to update event');
       }
     } catch (error) {
       console.error('Error updating event:', error);
@@ -265,39 +267,27 @@ export default function EventModal() {
               />
             </FormField>
 
-            <FormField
-              label={<>Custom HTML</>}
-              labelProps={{ className: 'block text-sm font-medium text-gray-700 mb-2' }}
-            >
-              <textarea
-                rows={6}
-                placeholder="Paste custom HTML here..."
-                value={selectedEvent ? selectedEvent.custom_html || '' : newEvent.custom_html || ''}
-                onChange={(e) => {
+            <div>
+              <span className="block text-sm font-medium text-gray-700 mb-2">Event page (optional)</span>
+              <p className="text-xs text-gray-500 mb-3">
+                Shown to students under the event details. Pick a template; the title, date and venue fill in
+                automatically from the fields above.
+              </p>
+              <PageEditor
+                kind="event"
+                compact
+                clubId={clubId}
+                event={selectedEvent ?? newEvent}
+                value={(selectedEvent ? selectedEvent.custom_html : newEvent.custom_html) || ''}
+                onChange={(html) => {
                   if (selectedEvent) {
-                    setSelectedEvent({ ...selectedEvent, custom_html: e.target.value });
+                    setSelectedEvent({ ...selectedEvent, custom_html: html });
                   } else {
-                    setNewEvent({ ...newEvent, custom_html: e.target.value });
+                    setNewEvent({ ...newEvent, custom_html: html });
                   }
                 }}
-                className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono text-sm"
               />
-            </FormField>
-
-            <FormField
-              className="mt-4"
-              label={<>Live HTML Preview</>}
-              labelProps={{ className: 'block text-sm font-medium text-gray-700 mb-2' }}
-            >
-              <div className="border border-gray-300 rounded-lg p-4 bg-white">
-                <SafeHtml
-                  className="prose max-w-none"
-                  html={
-                    selectedEvent ? selectedEvent.custom_html || '' : newEvent.custom_html || ''
-                  }
-                />
-              </div>
-            </FormField>
+            </div>
 
             <div className="flex space-x-4 pt-4">
               <motion.button
