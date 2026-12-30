@@ -8,6 +8,7 @@ const subscriptionController = require('../controllers/students/subscriptionCont
 const notificationController = require('../controllers/students/notificationController');
 const {ensureAuthenticated, restrictTo} = require('../middlewares/auth');
 const { requireOnboardedStudent } = require('../middlewares/onboarding');
+const { requireUniversity } = require('../middlewares/tenant');
 const { parseImage } = require('../services/storage/images');
 
 // Every route here acts on the logged-in student. Club sessions were let
@@ -22,8 +23,9 @@ router.post('/onboarding/complete', studentController.completeOnboarding);
 router.get('/programs', studentController.getPrograms);
 router.delete('/me', studentController.deleteStudentAccount);
 
-// Everything below needs onboarding finished.
-router.use(requireOnboardedStudent);
+// Everything below needs onboarding finished and a university (tenant guard:
+// handlers scope their queries with req.universityId).
+router.use(requireOnboardedStudent, requireUniversity);
 
 // Subscriptions
 router.get('/subscriptions', ensureAuthenticated, subscriptionController.getSubscriptions);

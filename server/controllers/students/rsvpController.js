@@ -1,5 +1,7 @@
 const pool = require('../../utils/db');
 const { broadcastRsvpUpdate } = require('../../utils/realtime');
+const { audit } = require('../../services/audit');
+const { sendError } = require('../../utils/identity');
 
 exports.rsvpEvent = async (req, res) => {
   const client = await pool.connect();
@@ -18,12 +20,15 @@ exports.rsvpEvent = async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    // Lock the event row so concurrent RSVPs serialise on capacity.
+    // Lock the event row so concurrent RSVPs serialise on capacity. Only
+    // published events of the student's own university can be joined; drafts
+    // and other campuses answer 404 so their existence is not revealed.
     const eventResult = await client.query(`
-      SELECT id, club_id, max_capacity FROM events
-      WHERE id = $1
-      FOR UPDATE
-    `, [eventId]);
+      SELECT e.id, e.club_id, e.max_capacity FROM events e
+        JOIN clubs c ON c.id = e.club_id
+       WHERE e.id = $1 AND e.status = 'Published' AND c.university_id = $2
+       FOR UPDATE OF e
+    `, [eventId, req.universityId]);
 
     if (eventResult.rows.length === 0) {
       await client.query('ROLLBACK');
@@ -64,6 +69,7 @@ exports.rsvpEvent = async (req, res) => {
     `, [eventId]);
     const updatedCount = parseInt(finalCountResult.rows[0].count, 10);
 
+    await audit(req, { action: 'rsvp.create', targetType: 'event', targetId: eventId, clubId: event.club_id }, client);
     await client.query('COMMIT');
 
     broadcastRsvpUpdate(req, {
@@ -75,9 +81,8 @@ exports.rsvpEvent = async (req, res) => {
 
     res.json({ success: true, currentCount: updatedCount });
   } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('RSVP Error:', err);
-    res.status(500).json({ error: 'Server error' });
+    await client.query('ROLLBACK').catch(() => {});
+    sendError(res, err, 'Could not update your RSVP');
   } finally {
     client.release();
   }
@@ -127,6 +132,7 @@ exports.cancelRSVP = async (req, res) => {
     `, [eventId]);
     const updatedCount = parseInt(countResult.rows[0].count, 10);
 
+    await audit(req, { action: 'rsvp.cancel', targetType: 'event', targetId: eventId, clubId: event.club_id }, client);
     await client.query('COMMIT');
 
     broadcastRsvpUpdate(req, {
@@ -138,9 +144,8 @@ exports.cancelRSVP = async (req, res) => {
 
     res.json({ message: 'RSVP removed', currentCount: updatedCount });
   } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Cancel RSVP Error:', err);
-    res.status(500).json({ error: 'Server error' });
+    await client.query('ROLLBACK').catch(() => {});
+    sendError(res, err, 'Could not update your RSVP');
   } finally {
     client.release();
   }
@@ -148,29 +153,41 @@ exports.cancelRSVP = async (req, res) => {
 
 
 exports.getStudentRSVPs = async (req, res) => {
-  const userId = req.user.id;
-  const result = await pool.query(`
-    SELECT events.* FROM events
-    JOIN rsvps ON events.id = rsvps.event_id
-    WHERE rsvps.user_id = $1
-  `, [userId]);
-  res.json(result.rows);
+  try {
+    const result = await pool.query(`
+      SELECT events.* FROM events
+      JOIN rsvps ON events.id = rsvps.event_id
+      WHERE rsvps.user_id = $1
+    `, [req.user.id]);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Student RSVPs error:', err);
+    res.status(500).json({ error: 'Could not load your RSVPs' });
+  }
 };
 
 // server/controllers/rsvpController.js
+// Seat counts for the student's own university, published events only. This
+// used to list every event of every university, drafts included.
 exports.getEventCapacities = async (req, res) => {
-  const result = await pool.query(`
-    SELECT 
-      e.id AS "eventId",
-      e.title,
-      e.event_date,
-      e.max_capacity AS "maxCapacity",
-      COUNT(r.id) AS "currentCount"
-    FROM events e
-    LEFT JOIN rsvps r ON e.id = r.event_id
-    GROUP BY e.id
-    ORDER BY e.event_date
-  `);
-
-  res.json(result.rows);
+  try {
+    const result = await pool.query(`
+      SELECT
+        e.id AS "eventId",
+        e.title,
+        e.event_date,
+        e.max_capacity AS "maxCapacity",
+        COUNT(r.id) AS "currentCount"
+      FROM events e
+      JOIN clubs c ON c.id = e.club_id
+      LEFT JOIN rsvps r ON e.id = r.event_id
+      WHERE e.status = 'Published' AND c.university_id = $1
+      GROUP BY e.id
+      ORDER BY e.event_date
+    `, [req.universityId]);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Event capacity error:', err);
+    res.status(500).json({ error: 'Could not load seat counts' });
+  }
 };

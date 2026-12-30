@@ -1,30 +1,18 @@
+// Club-owner routes: the session must be a club account, and the :clubId in
+// the path must be that same club. Anything a handler then does with ids from
+// the body (events, members, students) is still checked against this club in
+// its own query.
 module.exports = function verifyClubAccess(req, res, next) {
-  console.log("🔍 Middleware hit");
-
   if (!req.isAuthenticated()) {
-    console.log("❌ Not authenticated");
     return res.status(401).json({ error: 'Not authenticated' });
   }
-
-  const user = req.user;
-//   console.log("✅ Authenticated user:", user);
-
-  // ✅ Validate club type
-  if (user.type !== 'club') {
-    console.log("❌ Not a club user");
+  if (req.user.type !== 'club') {
     return res.status(403).json({ error: 'Access denied: not a club user' });
   }
-
-  const clubIdFromRoute = (req.params.clubId || '').trim().toLowerCase();
-  const loggedInClubId = (user.id || '').trim().toLowerCase();
-
-  console.log("🆔 Route clubId:", clubIdFromRoute);
-  console.log("🆔 Logged in clubId:", loggedInClubId);
-
-  if (clubIdFromRoute !== loggedInClubId) {
-    console.log("❌ Club ID mismatch");
+  const clubIdFromRoute = String(req.params.clubId || '').trim().toLowerCase();
+  const loggedInClubId = String(req.user.id || '').trim().toLowerCase();
+  if (!clubIdFromRoute || clubIdFromRoute !== loggedInClubId) {
     return res.status(403).json({ error: 'Unauthorized: Club ID mismatch' });
   }
-
-  next(); // ✅ All good
+  next();
 };

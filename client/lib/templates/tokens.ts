@@ -94,14 +94,13 @@ export function formatEventDate(value: string | null | undefined) {
   return new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }).format(date);
 }
 
-const titleCase = (text: string) => text.replace(/\b\w/g, (c) => c.toUpperCase());
-
 export function membersHtml(members: TemplateMember[]) {
   if (!members.length) return '';
   const items = members
     .map((m) => {
       const photo = safeUrl(m.photo) || initialsAvatar(m.name);
-      const role = m.role ? `<span>${escapeHtml(titleCase(m.role))}</span>` : '';
+      // Role labels are the club's own wording ("CP Lead"), shown as typed.
+      const role = m.role ? `<span>${escapeHtml(m.role)}</span>` : '';
       return `<figure class="cc-member"><img src="${escapeHtml(photo)}" alt="${escapeHtml(m.name)}" loading="lazy"><figcaption><strong>${escapeHtml(m.name)}</strong>${role}</figcaption></figure>`;
     })
     .join('');
@@ -119,9 +118,9 @@ const SAMPLE: Required<Pick<TemplateContext, 'members'>> & { event: TemplateEven
     max_capacity: 100,
   },
   members: [
-    { name: 'Aarav Shah', role: 'secretary' },
-    { name: 'Diya Patel', role: 'editor' },
-    { name: 'Kabir Mehta', role: 'member' },
+    { name: 'Aarav Shah', role: 'Overall Coordinator' },
+    { name: 'Diya Patel', role: 'Treasurer' },
+    { name: 'Kabir Mehta', role: 'Tech Lead' },
   ],
 };
 

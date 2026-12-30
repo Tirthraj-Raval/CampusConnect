@@ -7,6 +7,7 @@ import { EmptyState } from '../shared/EmptyState';
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import HtmlFrame from '../../HtmlFrame';
+import MemberGallery from '../../committee/MemberGallery';
 import { Search, Users, ArrowLeft } from 'lucide-react';
 import type { ClubSearchResult, Club } from './types';
 import { apiFetch, API_BASE } from '../../../lib/api/http';
@@ -170,6 +171,10 @@ export default function ClubsTab() {
                 <HtmlFrame title={`About ${selectedClub.name}`} html={selectedClub.about_html} clubId={selectedClub.id} />
               </div>
             )}
+
+            <div className="bg-white rounded-2xl p-6 border border-gray-200 empty:hidden">
+              <MemberGallery clubId={selectedClub.id} aboutHtml={selectedClub.about_html} />
+            </div>
           </motion.div>
         </motion.div>
       );

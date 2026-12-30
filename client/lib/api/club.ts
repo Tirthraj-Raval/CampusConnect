@@ -1,8 +1,10 @@
 import { apiFetch } from './http';
 import type {
+  ActivityItem,
   Analytics,
   Certificate,
   ClubData,
+  ClubMember,
   Event,
   Feedback,
   RSVP,
@@ -10,10 +12,16 @@ import type {
   User,
 } from '../../components/dashboard/club/types';
 
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
 /** Keep endpoint shapes explicit while preserving each caller's status handling. */
 export const clubApi = {
   details: (id: string) => apiFetch<ClubData>(`/api/club/${id}`),
-  committee: (id: string) => apiFetch<User[]>(`/api/clubs/${id}/committee`),
+  members: (id: string) => apiFetch<ClubMember[]>(`/api/clubs/${id}/members`),
   events: (id: string) => apiFetch<Event[]>(`/api/club/${id}/events`),
   certificates: (id: string) => apiFetch<Certificate[]>(`/api/clubs/${id}/certificates`),
   feedback: (id: string) => apiFetch<Feedback[]>(`/api/clubs/${id}/feedbacks`),
@@ -34,14 +42,26 @@ export const clubApi = {
     return apiFetch<ClubData>(`/api/club/${id}/logo`, { method: 'POST', body: form });
   },
   searchStudents: (q: string) => apiFetch<User[]>(`/api/club/users/search?q=${encodeURIComponent(q)}`),
-  addMember: (id: string, userId: string, role: string) =>
-    apiFetch(`/api/clubs/${id}/committee`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId, role }),
-    }),
-  removeMember: (id: string, userId: string) =>
-    apiFetch(`/api/clubs/${id}/committee/${userId}`, { method: 'DELETE' }),
+  /** Add a committee card: a linked student (user_id) or just a name. Returns { member, members }. */
+  addMember: (id: string, body: { role_label: string; name?: string; user_id?: string }) =>
+    apiFetch<{ member: ClubMember; members: ClubMember[] }>(`/api/clubs/${id}/members`, json('POST', body)),
+  updateMember: (id: string, memberId: ClubMember['id'], body: { name?: string; role_label?: string }) =>
+    apiFetch<ClubMember[]>(`/api/clubs/${id}/members/${memberId}`, json('PUT', body)),
+  reorderMembers: (id: string, ids: ClubMember['id'][]) =>
+    apiFetch<ClubMember[]>(`/api/clubs/${id}/members/order`, json('PUT', { ids: ids.map(String) })),
+  uploadMemberPhoto: (id: string, memberId: ClubMember['id'], file: File) => {
+    const form = new FormData();
+    form.append('image', file);
+    return apiFetch<ClubMember[]>(`/api/clubs/${id}/members/${memberId}/photo`, { method: 'POST', body: form });
+  },
+  removeMemberPhoto: (id: string, memberId: ClubMember['id']) =>
+    apiFetch<ClubMember[]>(`/api/clubs/${id}/members/${memberId}/photo`, { method: 'DELETE' }),
+  removeMember: (id: string, memberId: ClubMember['id']) =>
+    apiFetch<ClubMember[]>(`/api/clubs/${id}/members/${memberId}`, { method: 'DELETE' }),
+  activity: (id: string, before?: ActivityItem['id']) =>
+    apiFetch<{ items: ActivityItem[]; has_more: boolean }>(
+      `/api/clubs/${id}/activity${before ? `?before=${encodeURIComponent(String(before))}` : ''}`,
+    ),
 };
 
 export type ClubSetupUpdate = Partial<

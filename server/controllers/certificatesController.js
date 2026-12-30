@@ -5,6 +5,7 @@ const { sanitizeRichHtml } = require('../utils/htmlSanitize');
 const storage = require('../services/storage');
 const { withCertificateUrl, certificateUrl } = require('../services/storage/certificateUrls');
 const { randomUUID } = require('crypto');
+const { audit } = require('../services/audit');
 
 exports.getCertificates = async (req, res) => {
   const { clubId } = req.params;
@@ -25,12 +26,24 @@ exports.getCertificates = async (req, res) => {
   }
 };
 
+const MAX_RECIPIENTS = 500;
+
+// Names go into HTML that is rendered to PDF by a headless browser, so they
+// are escaped: a student named "<img src=http://...>" used to be rendered as
+// markup (and fetched) inside the certificate.
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
 exports.issueCertificates = async (req, res) => {
   const { clubId } = req.params;
   const { eventId, userIds, customHtml } = req.body;
 
-  if (!eventId || !Array.isArray(userIds) || !customHtml) {
+  if (!/^\d{1,10}$/.test(String(eventId ?? '')) || !Array.isArray(userIds) || !userIds.length || !customHtml) {
     return res.status(400).json({ error: 'Invalid input.' });
+  }
+  if (userIds.length > MAX_RECIPIENTS) {
+    return res.status(400).json({ error: `Issue at most ${MAX_RECIPIENTS} certificates at a time.` });
   }
 
   // Sanitize the user-supplied template ONCE, up front. All downstream steps
@@ -40,46 +53,54 @@ exports.issueCertificates = async (req, res) => {
     return res.status(400).json({ error: 'Certificate template failed sanitization.' });
   }
 
+  const uploaded = [];
   try {
     const eventRes = await pool.query(
       'SELECT title FROM events WHERE id = $1 AND club_id = $2',
       [eventId, clubId]
     );
-
     if (eventRes.rowCount === 0) return res.status(404).json({ error: 'Event not found.' });
     const eventTitle = eventRes.rows[0].title;
 
-    const generated = [];
+    // Recipients must be students of the club's own university (tenant guard).
+    const ids = [...new Set(userIds.map(String))].filter((v) => /^[0-9a-f-]{36}$/i.test(v));
+    const { rows: recipients } = await pool.query(
+      `SELECT u.id, u.name FROM users u JOIN clubs c ON c.university_id = u.university_id
+        WHERE c.id = $1 AND u.id = ANY($2::uuid[]) AND u.role = 'student'`,
+      [clubId, ids]
+    );
+    if (!recipients.length) return res.status(400).json({ error: 'None of the selected students are in your university.' });
 
-    for (let uid of userIds) {
-      const userRes = await pool.query('SELECT name FROM users WHERE id = $1', [uid]);
-      if (userRes.rowCount === 0) continue;
-      const userName = userRes.rows[0].name;
-
+    // Render and upload first (slow), then save every row and the audit record
+    // in one transaction. If saving fails, the uploaded PDFs are removed.
+    for (const user of recipients) {
       const html = safeTemplate
-        .replace(/{{name}}/g, userName)
-        .replace(/{{event}}/g, eventTitle);
-
+        .replace(/{{name}}/g, escapeHtml(user.name))
+        .replace(/{{event}}/g, escapeHtml(eventTitle));
       const pdfBuffer = await generatePdfFromHtml(html);
       const key = 'certificates/' + randomUUID() + '.pdf';
       await storage.uploadBuffer(key, pdfBuffer, 'application/pdf');
-      const url = 'blob:' + key;
-
-      try {
-        await pool.query(`
-        INSERT INTO certificates (user_id, event_id, certificate_url, custom_html, club_id)
-        VALUES ($1, $2, $3, $4, $5)
-      `, [uid, eventId, url, safeTemplate, clubId]);
-      } catch (error) {
-        await storage.remove(key).catch(() => {});
-        throw error;
-      }
-
-      generated.push({ userId: uid, url: certificateUrl(url) });
+      uploaded.push({ userId: user.id, key });
     }
 
-    res.status(201).json({ message: 'Certificates generated', generated });
+    await pool.transaction(async (client) => {
+      for (const item of uploaded) {
+        await client.query(
+          `INSERT INTO certificates (user_id, event_id, certificate_url, custom_html, club_id)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [item.userId, eventId, 'blob:' + item.key, safeTemplate, clubId]
+        );
+      }
+      await audit(req, {
+        action: 'certificate.issue', targetType: 'event', targetId: eventId, clubId, label: eventTitle,
+        after: { count: uploaded.length, user_ids: uploaded.map((u) => u.userId) },
+      }, client);
+    });
+
+    const generated = uploaded.map((item) => ({ userId: item.userId, url: certificateUrl('blob:' + item.key) }));
+    res.status(201).json({ message: 'Certificates generated', generated, skipped: ids.length - recipients.length });
   } catch (err) {
+    await Promise.all(uploaded.map((item) => storage.remove(item.key).catch(() => {})));
     console.error(err);
     res.status(500).json({ error: 'Certificate generation failed' });
   }

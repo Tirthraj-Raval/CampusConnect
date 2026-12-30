@@ -1,11 +1,39 @@
+/** A student returned by the club's student search. */
 export type User = {
   id: string;
   name: string;
   email: string;
   profile_pic?: string;
-  role?: 'member' | 'editor' | 'secretary';
-  joined_at?: string;
-  last_active?: string;
+  roll_number?: string | null;
+};
+
+/** A committee card (club_members). Decorative: no permissions attached. */
+export type ClubMember = {
+  id: number | string;
+  user_id: string | null;
+  name: string;
+  role_label: string;
+  /** Uploaded card photo, if any. */
+  photo_url: string | null;
+  /** What pages show: the card photo, else the linked student's photo. */
+  photo: string | null;
+  display_order: number;
+  student_name?: string | null;
+  roll_number?: string | null;
+};
+
+/** One row of the club's Activity tab (audit_log). */
+export type ActivityItem = {
+  id: number | string;
+  created_at: string;
+  actor_label: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  ip: string | null;
+  user_agent: string | null;
 };
 
 export type Event = {

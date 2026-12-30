@@ -18,6 +18,7 @@ import {
   BarChart3,
   Menu,
   X,
+  History,
 } from 'lucide-react';
 import { useDashboard } from './context';
 import DashboardTabs from './DashboardTabs';
@@ -25,7 +26,6 @@ import SetupBanner from './SetupBanner';
 import FloatingNotifications from './FloatingNotifications';
 import ToastNotifications from './ToastNotifications';
 const EventModal = dynamic(() => import('./EventModal'));
-const MemberModal = dynamic(() => import('./MemberModal'));
 const CertificateModal = dynamic(() => import('./CertificateModal'));
 const NotificationModal = dynamic(() => import('./NotificationModal'));
 import SidebarOverlay from './SidebarOverlay';
@@ -43,7 +43,6 @@ export default function DashboardShell() {
     subscriptions,
     logout,
     isEventModalOpen,
-    isMemberModalOpen,
     isCertModalOpen,
     isNotificationModalOpen,
   } = useDashboard();
@@ -56,7 +55,6 @@ export default function DashboardShell() {
     if (!ready) return;
     return preloadAfterPaint([
       () => import('./EventModal'),
-      () => import('./MemberModal'),
       () => import('./CertificateModal'),
       () => import('./NotificationModal'),
     ]);
@@ -81,6 +79,7 @@ export default function DashboardShell() {
     },
     { id: 'subscriptions', label: 'Subscriptions', icon: Bell, color: 'from-teal-500 to-cyan-500' },
     { id: 'analytics', label: 'Analytics', icon: BarChart3, color: 'from-rose-500 to-pink-500' },
+    { id: 'activity', label: 'Activity', icon: History, color: 'from-slate-500 to-gray-600' },
     { id: 'settings', label: 'Settings', icon: Settings, color: 'from-violet-500 to-purple-500' },
   ];
   if (!clubId) {
@@ -234,6 +233,7 @@ export default function DashboardShell() {
                   {activeSection === 'subscriptions' && 'Manage club subscribers'}
                   {activeSection === 'analytics' && 'View club performance'}
                   {activeSection === 'settings' && 'Configure club settings'}
+                  {activeSection === 'activity' && 'Everything changed from this club account'}
                 </p>
               </div>
             </div>
@@ -294,11 +294,6 @@ export default function DashboardShell() {
       {/* Event Modal */}
       <DeferredPanel active={isEventModalOpen}>
         <EventModal />
-      </DeferredPanel>
-
-      {/* Member Modal */}
-      <DeferredPanel active={isMemberModalOpen}>
-        <MemberModal />
       </DeferredPanel>
 
       {/* Certificate Modal */}

@@ -6,7 +6,8 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { io, type Socket } from 'socket.io-client';
 import type {
-  User as ClubMember,
+  ClubMember,
+  User,
   Event,
   Certificate,
   Feedback,
@@ -50,27 +51,17 @@ export function useClubDashboard() {
 
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
 
-  const [isMemberModalOpen, setIsMemberModalOpen] = useState(false);
-
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
 
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
 
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
 
-  const [selectedCommitteeMember, setSelectedCommitteeMember] = useState<ClubMember | null>(null);
-
-  const [isEditingCommitteeMember, setIsEditingCommitteeMember] = useState(false);
-
   const [searchQuery, setSearchQuery] = useState('');
-
-  const [searchTerm, setSearchTerm] = useState('');
-
-  const [suggestions, setSuggestions] = useState<ClubMember[]>([]);
 
   const [selectedEventId, setSelectedEventId] = useState('');
 
-  const [matchingUsers, setMatchingUsers] = useState<ClubMember[]>([]);
+  const [matchingUsers, setMatchingUsers] = useState<User[]>([]);
 
   const [clubSettings, setClubSettings] = useState({
     name: '',
@@ -146,7 +137,7 @@ export function useClubDashboard() {
           rsvpsRes,
         ] = await Promise.all([
           clubApi.details(clubId),
-          clubApi.committee(clubId),
+          clubApi.members(clubId),
           clubApi.events(clubId),
           clubApi.certificates(clubId),
           clubApi.feedback(clubId),
@@ -367,20 +358,18 @@ export function useClubDashboard() {
   const searchUsers = useCallback(
     async (query: string) => {
       if (!query.trim()) {
-        setSuggestions([]);
         setMatchingUsers([]);
         return;
       }
 
       try {
         const res = await apiFetch(
-          `${API_BASE}/api/club/users/search?q=${encodeURIComponent(query)}&universityId=${clubData?.university_id || ''}`,
+          `${API_BASE}/api/club/users/search?q=${encodeURIComponent(query)}`,
           {},
         );
 
         if (res.ok) {
           const users = await res.json();
-          setSuggestions(users);
           setMatchingUsers(users);
         }
       } catch (error) {
@@ -402,13 +391,6 @@ export function useClubDashboard() {
     return () => clearTimeout(debounceTimer);
   }, [searchQuery, searchUsers]);
 
-  useEffect(() => {
-    const debounceTimer = setTimeout(() => {
-      searchUsers(searchTerm);
-    }, 300);
-
-    return () => clearTimeout(debounceTimer);
-  }, [searchTerm, searchUsers]);
 
   const handleExportRSVPs = async (eventId?: string) => {
     try {
@@ -486,6 +468,7 @@ export function useClubDashboard() {
     setFloatingNotifications,
     clubData,
     committee,
+    setCommittee,
     events,
     certificates,
     feedback,
@@ -494,24 +477,14 @@ export function useClubDashboard() {
     rsvps,
     isEventModalOpen,
     setIsEventModalOpen,
-    isMemberModalOpen,
-    setIsMemberModalOpen,
     isCertModalOpen,
     setIsCertModalOpen,
     isNotificationModalOpen,
     setIsNotificationModalOpen,
     selectedEvent,
     setSelectedEvent,
-    selectedCommitteeMember,
-    setSelectedCommitteeMember,
-    isEditingCommitteeMember,
-    setIsEditingCommitteeMember,
     searchQuery,
     setSearchQuery,
-    searchTerm,
-    setSearchTerm,
-    suggestions,
-    setSuggestions,
     selectedEventId,
     setSelectedEventId,
     matchingUsers,

@@ -1,7 +1,7 @@
 const { parseCSV } = require("../utils/csvParser");
 const pool = require("../utils/db");
-const fs = require("fs");
-const path = require("path");
+const { sendCsv } = require("../utils/csv");
+const { audit } = require("../services/audit");
 
 exports.getFeedbacks = async (req, res) => {
   const { clubId } = req.params;
@@ -53,38 +53,17 @@ exports.exportClubFeedbacks = async (req, res) => {
       return res.status(404).json({ error: 'No feedbacks found for this club' });
     }
 
-    // CSV Headers
-    const headers = ['Name', 'Email', 'Rating', 'Comment', 'Submitted At'];
-    const filePath = path.join(__dirname, '../../exports', `feedbacks_club_${clubId}.csv`);
-
-    // Ensure exports folder exists
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-
-    // Write CSV content manually
-    const csvLines = [headers.join(',')]; // header row
-
-    for (const row of result.rows) {
-      const line = [
-        `"${row.name}"`,
-        `"${row.email}"`,
-        row.rating,
-        `"${row.comment?.replace(/"/g, '""') || ''}"`, // escape quotes
-        row.submitted_at.toISOString()
-      ].join(',');
-      csvLines.push(line);
-    }
-
-    fs.writeFileSync(filePath, csvLines.join('\n'), 'utf8');
-
-    res.download(filePath, `feedbacks_club_${clubId}.csv`, (err) => {
-      if (err) {
-        console.error('Error sending CSV:', err);
-        res.status(500).json({ error: 'Failed to export feedbacks' });
-      } else {
-        fs.unlink(filePath, () => {}); // delete after sending
-      }
+    await audit(req, {
+      action: 'feedback.export', targetType: 'club', targetId: clubId, clubId,
+      after: { rows: result.rows.length },
     });
-
+    sendCsv(res, 'feedback.csv', [
+      { key: 'name', title: 'Name' },
+      { key: 'email', title: 'Email' },
+      { key: 'rating', title: 'Rating' },
+      { key: 'comment', title: 'Comment' },
+      { key: 'submitted_at', title: 'Submitted At' },
+    ], result.rows);
   } catch (error) {
     console.error('Error exporting feedbacks:', error);
     res.status(500).json({ error: 'Internal Server Error' });

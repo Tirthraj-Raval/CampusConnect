@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, ArrowLeft, ArrowRight, Check, Loader2, Search, Trash2, UserPlus } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Loader2 } from 'lucide-react';
 import { apiFetch } from '../../../../lib/api/http';
 import { readError } from '../../../../lib/api/student';
 import { clubApi, CLUB_SETUP_STEPS, type ClubSetupUpdate } from '../../../../lib/api/club';
-import type { ClubData, User } from '../../../../components/dashboard/club/types';
+import type { ClubData, ClubMember } from '../../../../components/dashboard/club/types';
+import CommitteeEditor from '../../../../components/committee/CommitteeEditor';
 import { useAutosave } from '../../../../components/onboarding/useAutosave';
 import PageEditor from '../../../../components/templates/PageEditor';
 import { confirmAction } from '../../../../components/dashboard/shared/ConfirmDialog';
@@ -28,7 +29,6 @@ const SOCIALS: { key: string; label: string; placeholder: string }[] = [
   { key: 'x', label: 'X (Twitter)', placeholder: 'https://x.com/yourclub' },
   { key: 'youtube', label: 'YouTube', placeholder: 'https://youtube.com/@yourclub' },
 ];
-const ROLES = ['member', 'editor', 'secretary'];
 // Editing a published club shows the first four sections (no Review step).
 const EDIT_STEPS = 4;
 // /onboarding/club?step=about opens a step directly (used by the dashboard).
@@ -41,7 +41,7 @@ export default function ClubSetupPage() {
   const [description, setDescription] = useState('');
   const [aboutHtml, setAboutHtml] = useState('');
   const [links, setLinks] = useState<Record<string, string>>({});
-  const [committee, setCommittee] = useState<User[]>([]);
+  const [committee, setCommittee] = useState<ClubMember[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Editing a published club: logo waits for Save changes like everything else.
@@ -93,7 +93,7 @@ export default function ClubSetupPage() {
       if (session.type !== 'club') return router.replace('/club-login');
       const [clubRes, committeeRes] = await Promise.all([
         clubApi.details(session.user.id),
-        clubApi.committee(session.user.id),
+        clubApi.members(session.user.id),
       ]);
       if (!clubRes.ok) throw new Error('club');
       const data: ClubData = await clubRes.json();
@@ -280,15 +280,21 @@ export default function ClubSetupPage() {
         )}
 
         {step === 2 && (
-          <CommitteeStep
-            clubId={club.id}
-            committee={committee}
-            setCommittee={(members) => {
-              setCommittee(members);
-              setCommitteeVersion((v) => v + 1);
-            }}
-            editing={editing}
-          />
+          <div className="space-y-4">
+            <p className="text-gray-600 text-sm">
+              The people who run the club, shown on your club page. You can skip this and do it later from the
+              Committee tab.
+              {editing && ' Committee changes are saved as you make them and are not part of Save or Discard.'}
+            </p>
+            <CommitteeEditor
+              clubId={club.id}
+              members={committee}
+              onChange={(members) => {
+                setCommittee(members);
+                setCommitteeVersion((v) => v + 1);
+              }}
+            />
+          </div>
         )}
 
         {step === 3 && (
@@ -412,129 +418,6 @@ function EditIndicator({ dirty, saving, saved, failed }: { dirty: boolean; savin
       </span>
     );
   return <span className="text-xs text-gray-400">Changes are saved when you press Save changes</span>;
-}
-
-function CommitteeStep({
-  clubId,
-  committee,
-  setCommittee,
-  editing,
-}: {
-  clubId: string;
-  committee: User[];
-  setCommittee: (members: User[]) => void;
-  editing: boolean;
-}) {
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<User[]>([]);
-  const [role, setRole] = useState('member');
-  const [message, setMessage] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const reload = useCallback(async () => {
-    const res = await clubApi.committee(clubId);
-    if (res.ok) setCommittee(await res.json());
-  }, [clubId, setCommittee]);
-
-  useEffect(() => {
-    if (timer.current) clearTimeout(timer.current);
-    if (query.trim().length < 2) return setResults([]);
-    timer.current = setTimeout(async () => {
-      const res = await clubApi.searchStudents(query.trim());
-      setResults(res.ok ? await res.json() : []);
-    }, 300);
-    return () => {
-      if (timer.current) clearTimeout(timer.current);
-    };
-  }, [query]);
-
-  const add = async (user: User) => {
-    const res = await clubApi.addMember(clubId, user.id, role);
-    if (!res.ok) return setMessage((await readError(res, 'Could not add member')).message);
-    setMessage(`${user.name} added`);
-    setQuery('');
-    await reload();
-  };
-
-  const remove = async (user: User) => {
-    const res = await clubApi.removeMember(clubId, user.id);
-    if (res.ok) await reload();
-  };
-
-  const memberIds = new Set(committee.map((m) => m.id));
-
-  return (
-    <div className="space-y-6">
-      <p className="text-gray-600 text-sm">
-        Add the students who run the club. You can skip this and do it later from the Committee tab.
-        {editing && ' Adding or removing someone takes effect right away and is not part of Save or Discard.'}
-      </p>
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
-          <input
-            className={`${inputClass()} pl-10`}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setMessage(null);
-            }}
-            placeholder="Search by name, email or roll number"
-          />
-        </div>
-        <select className={`${inputClass()} sm:w-44 capitalize`} value={role} onChange={(e) => setRole(e.target.value)}>
-          {ROLES.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {results.length > 0 && (
-        <ul className="border border-gray-200 rounded-xl divide-y">
-          {results.map((u) => (
-            <li key={u.id} className="flex items-center justify-between px-4 py-3">
-              <div>
-                <p className="font-medium text-gray-800">{u.name}</p>
-                <p className="text-xs text-gray-500">{u.email}</p>
-              </div>
-              {memberIds.has(u.id) ? (
-                <span className="text-xs text-gray-400">Already added</span>
-              ) : (
-                <button type="button" onClick={() => add(u)} className="text-emerald-600 text-sm font-semibold inline-flex items-center gap-1 hover:underline">
-                  <UserPlus className="w-4 h-4" /> Add
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {query.trim().length >= 2 && results.length === 0 && <p className="text-sm text-gray-400">No students found.</p>}
-      {message && <p className="text-sm text-emerald-700">{message}</p>}
-
-      <div>
-        <h3 className="text-sm font-semibold text-gray-700 mb-3">Committee ({committee.length})</h3>
-        {committee.length === 0 ? (
-          <p className="text-sm text-gray-400">No members yet.</p>
-        ) : (
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {committee.map((m) => (
-              <li key={m.id} className="flex items-center justify-between bg-gray-50 rounded-xl px-4 py-3">
-                <div>
-                  <p className="font-medium text-gray-800">{m.name}</p>
-                  <p className="text-xs text-gray-500 capitalize">{m.role || 'member'}</p>
-                </div>
-                <button type="button" onClick={() => remove(m)} className="text-gray-400 hover:text-red-500" aria-label={`Remove ${m.name}`}>
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function ReviewStep({

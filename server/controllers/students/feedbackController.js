@@ -1,5 +1,7 @@
 const db = require('../../utils/db');
 const { broadcastNewFeedback } = require('../../utils/realtime');
+const { audit } = require('../../services/audit');
+const { sendError } = require('../../utils/identity');
 
 exports.submitFeedback = async (req, res) => {
   const userId = req.user.id;
@@ -20,9 +22,11 @@ exports.submitFeedback = async (req, res) => {
     // Pull the title alongside club_id — the club dashboard renders the event
     // title in its live feedback toast, and fetching it here avoids a second
     // round trip on the client.
+    // Own university's published or finished events only.
     const eventResult = await db.query(
-      'SELECT club_id, title FROM events WHERE id = $1',
-      [eventId]
+      `SELECT e.club_id, e.title FROM events e JOIN clubs c ON c.id = e.club_id
+        WHERE e.id = $1 AND e.status IN ('Published', 'Completed') AND c.university_id = $2`,
+      [eventId, req.universityId]
     );
 
     if (eventResult.rows.length === 0) {
@@ -31,11 +35,18 @@ exports.submitFeedback = async (req, res) => {
 
     const { club_id, title } = eventResult.rows[0];
 
-    await db.query(
-      `INSERT INTO event_feedbacks (user_id, event_id, rating, comment, club_id)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [userId, eventId, rating, comment, club_id]
-    );
+    const text = comment == null ? null : String(comment).trim().slice(0, 2000) || null;
+    await db.transaction(async (client) => {
+      const { rows } = await client.query(
+        `INSERT INTO event_feedbacks (user_id, event_id, rating, comment, club_id)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [userId, eventId, rating, text, club_id]
+      );
+      await audit(req, {
+        action: 'feedback.create', targetType: 'event_feedback', targetId: rows[0].id, clubId: club_id,
+        after: { event_id: eventId, rating: rating ?? null },
+      }, client);
+    });
 
     broadcastNewFeedback(req, {
       clubId: club_id,
@@ -47,8 +58,7 @@ exports.submitFeedback = async (req, res) => {
     res.json({ message: 'Feedback submitted' });
 
   } catch (error) {
-    console.error('Error submitting feedback:', error);
-    res.status(500).json({ message: 'Internal server error' });
+    sendError(res, error, 'Could not submit feedback');
   }
 };
 

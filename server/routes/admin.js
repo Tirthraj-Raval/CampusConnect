@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const pool = require('../utils/db');
+const { audit } = require('../services/audit');
 
 // One-time bootstrap for the very first superadmin account.
 //
@@ -47,11 +48,16 @@ router.post('/create-secret-superadmin', async (req, res) => {
       return res.status(400).json({ error: 'User already exists' });
     }
 
-    const insert = await pool.query(
-      `INSERT INTO users (id, name, email, profile_pic, role)
-       VALUES (gen_random_uuid(), $1, $2, $3, 'superadmin') RETURNING *`,
-      [name, email, profile_pic || null]
-    );
+    const insert = await pool.transaction(async (client) => {
+      const created = await client.query(
+        `INSERT INTO users (id, name, email, profile_pic, role)
+         VALUES (gen_random_uuid(), $1, $2, $3, 'superadmin') RETURNING id, name, email, profile_pic, role`,
+        [name, email, profile_pic || null]
+      );
+      // No session exists yet, so this is recorded as a system action.
+      await audit(req, { action: 'admin.superadmin_create', targetType: 'user', targetId: created.rows[0].id }, client);
+      return created;
+    });
 
     return res.status(201).json({ message: 'Superadmin created successfully', user: insert.rows[0] });
   } catch (err) {
