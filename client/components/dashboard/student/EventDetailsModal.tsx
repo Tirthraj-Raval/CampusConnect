@@ -3,7 +3,7 @@
 import { Modal } from '../shared/Modal';
 
 import { motion, AnimatePresence } from 'framer-motion';
-import SafeHtml from '../../SafeHtml';
+import HtmlFrame from '../../HtmlFrame';
 import { X, ArrowLeft, Info } from 'lucide-react';
 import { useDashboard } from './context';
 
@@ -153,10 +153,14 @@ export default function EventDetailsModal() {
                   Back to Dashboard
                 </motion.button>
               </div>
-              <SafeHtml
-                className="bg-gray-50 rounded-2xl p-6 border border-gray-200"
-                html={selectedEvent.custom_html}
-              />
+              <div className="bg-gray-50 rounded-2xl p-6 border border-gray-200">
+                <HtmlFrame
+                  title={`${selectedEvent.title} details`}
+                  html={selectedEvent.custom_html}
+                  clubId={selectedEvent.club_id}
+                  event={selectedEvent}
+                />
+              </div>
             </div>
           )}
         </div>

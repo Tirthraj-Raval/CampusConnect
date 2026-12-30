@@ -112,7 +112,7 @@ export default function ClubDetailsModal() {
                 style={{ display: 'none' }}
                 className="bg-gray-50 rounded-2xl p-6 border border-gray-200"
               >
-                <HtmlFrame title={`About ${selectedClub.name}`} html={selectedClub.about_html} />
+                <HtmlFrame title={`About ${selectedClub.name}`} html={selectedClub.about_html} clubId={selectedClub.id} />
               </div>
             </div>
           )}

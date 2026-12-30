@@ -104,6 +104,12 @@ export function useStudentDashboard() {
       fetchNotifications();
       fetchActivityStatus();
       fetchClubs();
+      // /events/<id> (the {{event.register_url}} link) lands here with ?event=<id>.
+      const linkedEvent = new URLSearchParams(window.location.search).get('event');
+      if (linkedEvent && /^\d+$/.test(linkedEvent)) {
+        window.history.replaceState(null, '', window.location.pathname);
+        fetchEventDetails(linkedEvent);
+      }
     })();
     return () => {
       cancelled = true;
@@ -532,6 +538,10 @@ export function useStudentDashboard() {
   const fetchEventDetails = async (eventId: string) => {
     try {
       const res = await apiFetch(`${API_BASE}/api/club/events/${eventId}`, {});
+      if (!res.ok) {
+        showErrorToast(res.status === 404 ? 'That event is not available' : 'Failed to fetch event details');
+        return;
+      }
       const data = await res.json();
       setSelectedEvent(data);
       setShowEventDetails(true);

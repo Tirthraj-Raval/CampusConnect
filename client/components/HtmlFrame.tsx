@@ -14,11 +14,16 @@
  * The server already sanitises on save (server/utils/htmlSanitize.js,
  * sanitizeStyledHtml). We clean again here with the same rules so the live
  * preview matches what will be stored.
+ *
+ * Template tokens ({{club.name}}, {{event.date}}, ...) are filled in after
+ * that clean-up and the result is cleaned once more (lib/templates/tokens.ts).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import DOMPurify from 'isomorphic-dompurify';
 import { DEFAULT_ALLOWED_ATTRS, DEFAULT_ALLOWED_TAGS } from './SafeHtml';
+import { hasTokens, renderTokens, type TemplateContext, type TemplateEvent } from '../lib/templates/tokens';
+import { useClubContext } from '../lib/templates/useTemplateContext';
 
 const GOOGLE_FONTS_IMPORT = /^@import\s+(url\(\s*)?["']?https:\/\/fonts\.googleapis\.com\/[^"')\s;]*["']?\s*\)?[^;]*;$/i;
 
@@ -65,6 +70,11 @@ th,td{border:1px solid #e5e7eb;padding:6px 10px;text-align:left}
 hr{border:0;border-top:1px solid #e5e7eb;margin:1.5em 0}
 code,pre{font-family:ui-monospace,Consolas,monospace;font-size:.9em}
 pre{background:#f3f4f6;padding:12px;border-radius:8px;overflow-x:auto}
+.cc-members{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:20px;margin:16px 0}
+.cc-member{margin:0;text-align:center}
+.cc-member img{display:block;width:96px;height:96px;margin:0 auto 10px;border-radius:50%;object-fit:cover;background:#e5e7eb;box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.cc-member strong{display:block;font-size:15px;line-height:1.3}
+.cc-member span{display:block;font-size:13px;opacity:.7}
 `;
 
 type Props = {
@@ -73,17 +83,49 @@ type Props = {
   /** Height before the page has been measured. */
   minHeight?: number;
   title?: string;
+  /** Club whose name, logo and committee fill the {{club.*}} tokens. */
+  clubId?: string | null;
+  /** Unsaved club details (editor drafts) that win over the loaded ones. */
+  club?: NonNullable<TemplateContext['club']>;
+  /** Event that fills the {{event.*}} tokens. */
+  event?: TemplateEvent | null;
+  /** Editor preview: missing values show sample text. */
+  preview?: boolean;
+  /** Bump to reload club data (e.g. after a committee change). */
+  refreshKey?: number;
 };
 
-export default function HtmlFrame({ html, className, minHeight = 80, title = 'Club page' }: Props) {
+export default function HtmlFrame({
+  html,
+  className,
+  minHeight = 80,
+  title = 'Club page',
+  clubId,
+  club,
+  event,
+  preview = false,
+  refreshKey = 0,
+}: Props) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(minHeight);
+  const [origin, setOrigin] = useState('');
+  const needsTokens = hasTokens(html);
+  const clubContext = useClubContext(needsTokens ? clubId : null, refreshKey);
+  // Wait for club data instead of flashing raw {{tokens}} at students.
+  const waiting = needsTokens && Boolean(clubId) && !clubContext;
+
+  useEffect(() => setOrigin(window.location.origin), []);
 
   const srcDoc = useMemo(() => {
-    const clean = html ? sanitizeStyledHtml(html) : '';
+    let clean = html ? sanitizeStyledHtml(html) : '';
+    if (needsTokens) {
+      const loaded = clubContext || {};
+      const merged = club ? { ...(loaded.club || {}), ...club } : loaded.club;
+      clean = sanitizeStyledHtml(renderTokens(clean, { ...loaded, club: merged, event, origin }, preview));
+    }
     // <base target="_blank">: links open in a new tab instead of inside the frame.
     return `<!doctype html><html><head><meta charset="utf-8"><base target="_blank"><style>${BASE_CSS}</style></head><body>${clean}</body></html>`;
-  }, [html]);
+  }, [html, needsTokens, clubContext, club, event, origin, preview]);
 
   useEffect(() => {
     const iframe = frame.current;
@@ -112,7 +154,7 @@ export default function HtmlFrame({ html, className, minHeight = 80, title = 'Cl
     };
   }, [srcDoc, minHeight]);
 
-  if (!html) return null;
+  if (!html || waiting) return null;
 
   return (
     <iframe

@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, Check, Loader2, Search, Trash2, UserPlus } from 'lucide-react';
+import { AlertCircle, ArrowLeft, ArrowRight, Check, Loader2, Search, Trash2, UserPlus } from 'lucide-react';
 import { apiFetch } from '../../../../lib/api/http';
 import { readError } from '../../../../lib/api/student';
 import { clubApi, CLUB_SETUP_STEPS, type ClubSetupUpdate } from '../../../../lib/api/club';
 import type { ClubData, User } from '../../../../components/dashboard/club/types';
 import { useAutosave } from '../../../../components/onboarding/useAutosave';
-import AboutEditor from '../../../../components/onboarding/AboutEditor';
+import PageEditor from '../../../../components/templates/PageEditor';
 import { confirmAction } from '../../../../components/dashboard/shared/ConfirmDialog';
 import {
   OnboardingFrame,
@@ -29,6 +29,8 @@ const SOCIALS: { key: string; label: string; placeholder: string }[] = [
   { key: 'youtube', label: 'YouTube', placeholder: 'https://youtube.com/@yourclub' },
 ];
 const ROLES = ['member', 'editor', 'secretary'];
+// Editing a published club shows the first four sections (no Review step).
+const EDIT_STEPS = 4;
 // /onboarding/club?step=about opens a step directly (used by the dashboard).
 const STEP_PARAM: Record<string, number> = { logo: 0, about: 1, committee: 2, links: 3 };
 
@@ -45,6 +47,8 @@ export default function ClubSetupPage() {
   // Editing a published club: logo waits for Save changes like everything else.
   const [pendingLogo, setPendingLogo] = useState<{ file: File; url: string } | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  // Bumped after committee changes so {{club.members}} in the preview reloads.
+  const [committeeVersion, setCommitteeVersion] = useState(0);
 
   // A published club is live, so edits are held until Save changes (and can be
   // discarded). A club still in setup autosaves, since nobody can see it yet.
@@ -215,7 +219,7 @@ export default function ClubSetupPage() {
 
       {/* Step indicator */}
       <ol className={`grid ${editing ? 'grid-cols-4' : 'grid-cols-5'} gap-2 mb-8`}>
-        {(editing ? STEPS.slice(0, 4) : STEPS).map((label, i) => {
+        {(editing ? STEPS.slice(0, EDIT_STEPS) : STEPS).map((label, i) => {
           const done = editing || i < (club.setup_step || 0);
           return (
             <li key={label}>
@@ -261,10 +265,13 @@ export default function ClubSetupPage() {
         )}
 
         {step === 1 && (
-          <AboutEditor
+          <PageEditor
+            kind="about"
+            clubId={club.id}
+            club={{ description }}
+            refreshKey={committeeVersion}
             value={aboutHtml}
             error={errors.about_html}
-            clubName={club.name}
             onChange={(html) => {
               setAboutHtml(html);
               queue({ about_html: html });
@@ -273,7 +280,15 @@ export default function ClubSetupPage() {
         )}
 
         {step === 2 && (
-          <CommitteeStep clubId={club.id} committee={committee} setCommittee={setCommittee} editing={editing} />
+          <CommitteeStep
+            clubId={club.id}
+            committee={committee}
+            setCommittee={(members) => {
+              setCommittee(members);
+              setCommitteeVersion((v) => v + 1);
+            }}
+            editing={editing}
+          />
         )}
 
         {step === 3 && (
@@ -308,8 +323,35 @@ export default function ClubSetupPage() {
 
       {errors._form && <p className="text-sm text-red-600 mt-4">{errors._form}</p>}
 
+      {editing && (
+        // Edit mode: step straight to the next or previous section, change only
+        // that, then save. The draft is kept while moving between sections.
+        <nav className="flex flex-wrap items-center justify-between gap-3 mt-8" aria-label="Sections">
+          {step > 0 ? (
+            <button
+              type="button"
+              onClick={() => go(step - 1)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-gray-200 text-sm font-semibold text-gray-600 hover:bg-gray-50"
+            >
+              <ArrowLeft className="w-4 h-4" /> {STEPS[step - 1]}
+            </button>
+          ) : (
+            <span />
+          )}
+          {step < EDIT_STEPS - 1 && (
+            <button
+              type="button"
+              onClick={() => go(step + 1)}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-emerald-200 bg-emerald-50 text-sm font-semibold text-emerald-700 hover:bg-emerald-100"
+            >
+              Next: {STEPS[step + 1]} <ArrowRight className="w-4 h-4" />
+            </button>
+          )}
+        </nav>
+      )}
+
       {editing ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 mt-8 pt-6 border-t border-gray-100">
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-6 pt-6 border-t border-gray-100">
           <SecondaryButton type="button" onClick={leave} disabled={busy}>
             Back to dashboard
           </SecondaryButton>
