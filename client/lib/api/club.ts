@@ -5,6 +5,7 @@ import type {
   Certificate,
   ClubData,
   ClubMember,
+  RegistrationItem,
   Event,
   Feedback,
   RSVP,
@@ -58,6 +59,14 @@ export const clubApi = {
     apiFetch<ClubMember[]>(`/api/clubs/${id}/members/${memberId}/photo`, { method: 'DELETE' }),
   removeMember: (id: string, memberId: ClubMember['id']) =>
     apiFetch<ClubMember[]>(`/api/clubs/${id}/members/${memberId}`, { method: 'DELETE' }),
+  registrations: (id: string, status: string, eventId?: string) =>
+    apiFetch<{ items: RegistrationItem[]; counts: Record<string, number> }>(
+      `/api/clubs/${id}/registrations?status=${encodeURIComponent(status)}${eventId ? `&eventId=${encodeURIComponent(eventId)}` : ''}`,
+    ),
+  approveRegistration: (id: string, responseId: RegistrationItem['id']) =>
+    apiFetch(`/api/clubs/${id}/registrations/${responseId}/approve`, { method: 'POST' }),
+  rejectRegistration: (id: string, responseId: RegistrationItem['id'], reason: string) =>
+    apiFetch(`/api/clubs/${id}/registrations/${responseId}/reject`, json('POST', { reason })),
   activity: (id: string, before?: ActivityItem['id']) =>
     apiFetch<{ items: ActivityItem[]; has_more: boolean }>(
       `/api/clubs/${id}/activity${before ? `?before=${encodeURIComponent(String(before))}` : ''}`,

@@ -3,12 +3,17 @@
 import { Modal } from '../shared/Modal';
 import { FormField } from '../shared/FormField';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import PageEditor from '../../templates/PageEditor';
 import type { Event } from './types';
 import { apiFetch, API_BASE } from '../../../lib/api/http';
 import { useDashboard } from './context';
+import RegistrationSettings, {
+  emptyRegistration,
+  registrationPayload,
+  type RegistrationDraft,
+} from '../../forms/RegistrationSettings';
 
 export default function EventModal() {
   const {
@@ -31,6 +36,54 @@ export default function EventModal() {
     status: 'Draft',
     poster_url: '',
   });
+  const [registration, setRegistration] = useState<RegistrationDraft>(emptyRegistration);
+  const [regLoading, setRegLoading] = useState(false);
+  const [responseCount, setResponseCount] = useState(0);
+  const editingId = selectedEvent?.id;
+
+  // Load the registration settings and questions of the event being edited.
+  // Saving waits for this, so a half-loaded form can never overwrite the real one.
+  useEffect(() => {
+    if (!isEventModalOpen) return;
+    if (!editingId || !selectedEvent) {
+      setRegistration(emptyRegistration());
+      setResponseCount(0);
+      return;
+    }
+    let cancelled = false;
+    setRegistration({
+      registration_type: selectedEvent.registration_type || 'one_click',
+      fields: [],
+      fee_amount: selectedEvent.fee_amount ? String(Number(selectedEvent.fee_amount)) : '',
+      payment_qr_url: selectedEvent.payment_qr_url || null,
+      payment_instructions: selectedEvent.payment_instructions || '',
+    });
+    setRegLoading(true);
+    Promise.all([
+      apiFetch(`${API_BASE}/api/club/events/${editingId}/registration-form`),
+      apiFetch(`${API_BASE}/api/clubs/${clubId}/registrations?eventId=${editingId}&status=confirmed`),
+    ])
+      .then(async ([formRes, countRes]) => {
+        if (cancelled) return;
+        if (formRes.ok) {
+          const data = await formRes.json();
+          setRegistration((r) => ({ ...r, fields: data.fields || [] }));
+        }
+        if (countRes.ok) {
+          const data = await countRes.json();
+          setResponseCount(Object.values(data.counts as Record<string, number>).reduce((a, b) => a + b, 0));
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setRegLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Reload only when a different event is opened, not on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEventModalOpen, editingId, clubId]);
 
   const handleCreateEvent = async (eventData: Partial<Event>) => {
     try {
@@ -45,6 +98,7 @@ export default function EventModal() {
         showSuccessToast('Event created successfully');
         fetchData();
         setIsEventModalOpen(false);
+        setRegistration(emptyRegistration());
         setNewEvent({
           title: '',
           description: '',
@@ -118,7 +172,7 @@ export default function EventModal() {
             >
               <input
                 type="text"
-                value={selectedEvent ? selectedEvent.title : newEvent.title}
+                value={(selectedEvent ? selectedEvent.title : newEvent.title) ?? ''}
                 onChange={(e) => {
                   if (selectedEvent) {
                     setSelectedEvent({ ...selectedEvent, title: e.target.value });
@@ -135,7 +189,7 @@ export default function EventModal() {
               labelProps={{ className: 'block text-sm font-medium text-gray-700 mb-2' }}
             >
               <textarea
-                value={selectedEvent ? selectedEvent.description : newEvent.description}
+                value={(selectedEvent ? selectedEvent.description : newEvent.description) ?? ''}
                 onChange={(e) => {
                   if (selectedEvent) {
                     setSelectedEvent({ ...selectedEvent, description: e.target.value });
@@ -155,7 +209,7 @@ export default function EventModal() {
               >
                 <input
                   type="date"
-                  value={selectedEvent ? selectedEvent.event_date : newEvent.event_date}
+                  value={(selectedEvent ? selectedEvent.event_date : newEvent.event_date) ?? ''}
                   onChange={(e) => {
                     if (selectedEvent) {
                       setSelectedEvent({ ...selectedEvent, event_date: e.target.value });
@@ -173,7 +227,7 @@ export default function EventModal() {
               >
                 <input
                   type="time"
-                  value={selectedEvent ? selectedEvent.time : newEvent.time}
+                  value={(selectedEvent ? selectedEvent.time : newEvent.time) ?? ''}
                   onChange={(e) => {
                     if (selectedEvent) {
                       setSelectedEvent({ ...selectedEvent, time: e.target.value });
@@ -192,7 +246,7 @@ export default function EventModal() {
             >
               <input
                 type="text"
-                value={selectedEvent ? selectedEvent.location : newEvent.location}
+                value={(selectedEvent ? selectedEvent.location : newEvent.location) ?? ''}
                 onChange={(e) => {
                   if (selectedEvent) {
                     setSelectedEvent({ ...selectedEvent, location: e.target.value });
@@ -289,6 +343,17 @@ export default function EventModal() {
               />
             </div>
 
+            <div>
+              <span className="block text-sm font-medium text-gray-700 mb-2">Registration</span>
+              <RegistrationSettings
+                clubId={clubId as string}
+                value={registration}
+                onChange={setRegistration}
+                responseCount={responseCount}
+                loading={regLoading}
+              />
+            </div>
+
             <div className="flex space-x-4 pt-4">
               <motion.button
                 onClick={() => setIsEventModalOpen(false)}
@@ -311,12 +376,14 @@ export default function EventModal() {
                       status: selectedEvent.status,
                       poster_url: selectedEvent.poster_url,
                       custom_html: selectedEvent.custom_html,
-                    });
+                      ...registrationPayload(registration),
+                    } as Partial<Event>);
                   } else {
-                    handleCreateEvent(newEvent);
+                    handleCreateEvent({ ...newEvent, ...registrationPayload(registration) } as Partial<Event>);
                   }
                 }}
-                className="flex-1 px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-500 text-white rounded-lg font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
+                disabled={regLoading}
+                className="flex-1 disabled:opacity-50 px-6 py-3 bg-gradient-to-r from-blue-500 to-indigo-500 text-white rounded-lg font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >

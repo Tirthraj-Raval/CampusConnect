@@ -7,7 +7,8 @@ const multer = require('multer');
 const storage = require('./index');
 
 const MAX_BYTES = 2 * 1024 * 1024;
-const FOLDERS = ['users', 'clubs'];
+// events: UPI QR codes for paid events (shown to students, so public like logos).
+const FOLDERS = ['users', 'clubs', 'events'];
 const NAME_PATTERN = /^[a-zA-Z0-9-]+\.(jpg|png|webp)$/;
 const CONTENT_TYPES = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 
@@ -67,4 +68,4 @@ async function removeImageByUrl(url) {
   try { await storage.remove(key); } catch (err) { console.error('Old image cleanup failed:', err.message); }
 }
 
-module.exports = { parseImage, saveImage, removeImageByUrl, FOLDERS, NAME_PATTERN, CONTENT_TYPES, MAX_BYTES };
+module.exports = { parseImage, saveImage, removeImageByUrl, keyFromUrl, FOLDERS, NAME_PATTERN, CONTENT_TYPES, MAX_BYTES };

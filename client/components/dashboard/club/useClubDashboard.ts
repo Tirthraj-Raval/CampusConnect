@@ -49,6 +49,9 @@ export function useClubDashboard() {
 
   const [rsvps, setRsvps] = useState<RSVP[]>([]);
 
+  // Paid registrations waiting for the club to check the payment (sidebar badge).
+  const [pendingRegistrations, setPendingRegistrations] = useState(0);
+
   const [isEventModalOpen, setIsEventModalOpen] = useState(false);
 
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
@@ -135,6 +138,7 @@ export function useClubDashboard() {
           subscriptionsRes,
           analyticsRes,
           rsvpsRes,
+          pendingRes,
         ] = await Promise.all([
           clubApi.details(clubId),
           clubApi.members(clubId),
@@ -144,6 +148,7 @@ export function useClubDashboard() {
           clubApi.subscriptions(clubId),
           clubApi.analytics(clubId),
           clubApi.rsvps(clubId),
+          clubApi.registrations(clubId, 'pending_payment_verification'),
         ]);
 
         // The club details endpoint is public, so a signed-out visitor (or
@@ -197,6 +202,11 @@ export function useClubDashboard() {
         if (rsvpsRes.ok) {
           const rsvpsData = await rsvpsRes.json();
           setRsvps(rsvpsData);
+        }
+
+        if (pendingRes.ok) {
+          const pending = await pendingRes.json();
+          setPendingRegistrations(pending.counts.pending_payment_verification || 0);
         }
       } catch (error) {
         console.error('Fetch error:', error);
@@ -475,6 +485,8 @@ export function useClubDashboard() {
     subscriptions,
     analytics,
     rsvps,
+    pendingRegistrations,
+    setPendingRegistrations,
     isEventModalOpen,
     setIsEventModalOpen,
     isCertModalOpen,

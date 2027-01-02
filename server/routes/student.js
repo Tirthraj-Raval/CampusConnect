@@ -10,6 +10,8 @@ const {ensureAuthenticated, restrictTo} = require('../middlewares/auth');
 const { requireOnboardedStudent } = require('../middlewares/onboarding');
 const { requireUniversity } = require('../middlewares/tenant');
 const { parseImage } = require('../services/storage/images');
+const { parseUploads } = require('../services/storage/privateFiles');
+const registrationController = require('../controllers/registrationController');
 
 // Every route here acts on the logged-in student. Club sessions were let
 // through before and got empty or wrong results.
@@ -38,6 +40,10 @@ router.get('/rsvps', ensureAuthenticated, rsvpController.getStudentRSVPs);
 router.post('/rsvps', ensureAuthenticated, rsvpController.rsvpEvent);
 router.delete('/rsvps/:eventId', ensureAuthenticated, rsvpController.cancelRSVP);
 router.get('/event-capacity', ensureAuthenticated, rsvpController.getEventCapacities);
+
+// Form registrations (events that use a form, with or without a fee)
+router.get('/registrations/:eventId', registrationController.getMyRegistration);
+router.post('/registrations/:eventId', parseUploads, registrationController.submitRegistration);
 
 // Feedback
 router.post('/feedback', ensureAuthenticated, feedbackController.submitFeedback);

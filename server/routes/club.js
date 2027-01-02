@@ -7,6 +7,8 @@ const identity = require('../utils/identity');
 const images = require('../services/storage/images');
 const { audit, diff } = require('../services/audit');
 const { viewerUniversity } = require('../middlewares/tenant');
+const { validateSchema } = require('../utils/formSchema');
+const privateFiles = require('../services/storage/privateFiles');
 
 // Lists (directory, all events, searches) are public for signed-out visitors,
 // who only ever see published content. A signed-in student or club sees its
@@ -311,7 +313,72 @@ function eventHtml(value) {
 const EVENT_STATUSES = ['Draft', 'Published', 'Completed', 'Cancelled'];
 const AUDITED_EVENT_FIELDS = [
   'title', 'description', 'event_date', 'max_capacity', 'location', 'status', 'poster_url', 'custom_html',
+  'registration_type', 'fee_amount', 'payment_qr_url', 'payment_instructions',
 ];
+const REGISTRATION_TYPES = ['one_click', 'form', 'form_with_payment', 'closed'];
+
+// How students register (Phase 6). Returns null when the request does not
+// mention registration at all, so older callers keep the event's settings.
+function registrationInput(body) {
+  if (!identity.has(body, 'registration_type')) return null;
+  const type = identity.blank(body.registration_type) ? 'one_click' : String(body.registration_type);
+  if (!REGISTRATION_TYPES.includes(type)) throw new identity.ValidationError('registration_type', 'Choose how students register');
+  const usesForm = type === 'form' || type === 'form_with_payment';
+  const schema = usesForm || body.registration_form ? validateSchema(body.registration_form || { fields: [] }) : null;
+  if (type === 'form' && !schema.fields.length) {
+    throw new identity.ValidationError('registration_form', 'Add at least one question, or choose One-click RSVP');
+  }
+  const out = { type, schema, fee: null, qr: null, instructions: null };
+  if (type === 'form_with_payment') {
+    const fee = Number(body.fee_amount);
+    if (!Number.isFinite(fee) || fee <= 0 || fee > 100000) {
+      throw new identity.ValidationError('fee_amount', 'Enter the fee in rupees, from 1 to 1,00,000');
+    }
+    out.fee = Math.round(fee * 100) / 100;
+    // Only a QR uploaded through this server (POST /:clubId/payment-qr).
+    const qr = String(body.payment_qr_url || '');
+    if (!images.keyFromUrl(qr)?.startsWith('images/events/')) {
+      throw new identity.ValidationError('payment_qr_url', 'Upload the UPI QR code students should pay to');
+    }
+    out.qr = qr;
+    out.instructions = optionalText(body.payment_instructions, 'payment_instructions', 1000, 'payment instructions');
+  }
+  return out;
+}
+
+// Saves the registration settings (and the form, when there is one) for an
+// event inside the caller's transaction. Returns the updated event row.
+async function saveRegistration(req, client, clubId, event, reg) {
+  let formId = event.registration_form_id;
+  if (reg.schema) {
+    if (formId) {
+      const before = await client.query('SELECT schema FROM forms WHERE id = $1 AND club_id = $2 FOR UPDATE', [formId, clubId]);
+      if (JSON.stringify(before.rows[0]?.schema) !== JSON.stringify(reg.schema)) {
+        await client.query('UPDATE forms SET schema = $1, title = $2, updated_at = now() WHERE id = $3', [reg.schema, event.title, formId]);
+        await audit(req, {
+          action: 'form.update', targetType: 'event', targetId: event.id, clubId, label: event.title,
+          before: { questions: before.rows[0]?.schema?.fields?.length ?? 0 }, after: { questions: reg.schema.fields.length },
+        }, client);
+      }
+    } else {
+      formId = (await client.query(
+        `INSERT INTO forms (club_id, purpose, title, schema) VALUES ($1, 'event_registration', $2, $3) RETURNING id`,
+        [clubId, event.title, reg.schema]
+      )).rows[0].id;
+      await audit(req, {
+        action: 'form.create', targetType: 'event', targetId: event.id, clubId, label: event.title,
+        after: { questions: reg.schema.fields.length },
+      }, client);
+    }
+  }
+  const { rows } = await client.query(
+    `UPDATE events SET registration_type = $1, registration_form_id = $2, fee_amount = $3,
+            payment_qr_url = $4, payment_instructions = $5
+      WHERE id = $6 AND club_id = $7 RETURNING *`,
+    [reg.type, formId, reg.fee, reg.qr, reg.instructions, event.id, clubId]
+  );
+  return rows[0];
+}
 
 function optionalText(value, field, limit, label) {
   if (identity.blank(value)) return null;
@@ -345,8 +412,43 @@ function eventInput(body) {
     status,
     poster_url: identity.httpUrl(body.poster_url, 'poster_url'),
     custom_html: eventHtml(body.custom_html),
+    registration: registrationInput(body),
   };
 }
+
+// UPI QR for a paid event. Uploaded on its own (the event may not exist yet);
+// the event then stores the returned URL.
+router.post('/:clubId/payment-qr', verifyClubAccess, images.parseImage, async (req, res) => {
+  try {
+    const url = await images.saveImage('events', req.params.clubId, req.file.buffer);
+    res.status(201).json({ url });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
+    identity.sendError(res, err, 'Could not upload the QR code');
+  }
+});
+
+// How to register for an event: the form questions and, for paid events, the
+// fee, QR and instructions. Same visibility as the event itself.
+router.get('/events/:eventId/registration-form', async (req, res) => {
+  try {
+    const event = await findVisibleEvent(req, req.params.eventId);
+    if (!event) return res.status(404).json({ error: 'Event not found' });
+    const form = event.registration_form_id
+      ? (await pool.query('SELECT schema FROM forms WHERE id = $1', [event.registration_form_id])).rows[0]
+      : null;
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      registration_type: event.registration_type,
+      fee_amount: event.fee_amount,
+      payment_qr_url: event.registration_type === 'form_with_payment' ? event.payment_qr_url : null,
+      payment_instructions: event.registration_type === 'form_with_payment' ? event.payment_instructions : null,
+      fields: form?.schema?.fields || [],
+    });
+  } catch (err) {
+    identity.sendError(res, err, 'Could not load the registration form');
+  }
+});
 
 // Create new event for club — must be the club account itself.
 router.post('/:clubId/events', verifyClubAccess, async (req, res) => {
@@ -365,10 +467,11 @@ router.post('/:clubId/events', verifyClubAccess, async (req, res) => {
         clubId, input.title, input.description, input.event_date, input.max_capacity, input.location,
         input.status, input.poster_url, Boolean(input.custom_html), input.custom_html,
       ]);
+      const created = input.registration ? await saveRegistration(req, client, clubId, rows[0], input.registration) : rows[0];
       const after = {};
-      for (const key of AUDITED_EVENT_FIELDS) after[key] = rows[0][key];
-      await audit(req, { action: 'event.create', targetType: 'event', targetId: rows[0].id, clubId, after }, client);
-      return rows[0];
+      for (const key of AUDITED_EVENT_FIELDS) after[key] = created[key];
+      await audit(req, { action: 'event.create', targetType: 'event', targetId: created.id, clubId, after }, client);
+      return created;
     });
     res.status(201).json(event);
   } catch (err) {
@@ -394,6 +497,7 @@ router.get('/:clubId/events/:eventId', async (req, res) => {
 router.put('/:clubId/events/:eventId', verifyClubAccess, async (req, res) => {
   const { clubId, eventId } = req.params;
   if (!/^\d{1,10}$/.test(eventId)) return res.status(404).json({ error: 'Event not found for this club' });
+  let oldQr = null;
   try {
     const input = eventInput(req.body || {});
     const event = await pool.transaction(async (client) => {
@@ -412,15 +516,18 @@ router.put('/:clubId/events/:eventId', verifyClubAccess, async (req, res) => {
         input.title, input.description, input.event_date, input.max_capacity, input.location,
         input.status, input.poster_url, Boolean(input.custom_html), input.custom_html, eventId, clubId,
       ]);
-      const change = diff(before, rows[0], AUDITED_EVENT_FIELDS);
+      const updated = input.registration ? await saveRegistration(req, client, clubId, rows[0], input.registration) : rows[0];
+      if (before.payment_qr_url && before.payment_qr_url !== updated.payment_qr_url) oldQr = before.payment_qr_url;
+      const change = diff(before, updated, AUDITED_EVENT_FIELDS);
       if (change) {
         await audit(req, {
-          action: 'event.update', targetType: 'event', targetId: eventId, clubId, label: rows[0].title, ...change,
+          action: 'event.update', targetType: 'event', targetId: eventId, clubId, label: updated.title, ...change,
         }, client);
       }
-      return rows[0];
+      return updated;
     });
     if (!event) return res.status(404).json({ error: 'Event not found for this club' });
+    await images.removeImageByUrl(oldQr);
     res.json(event);
   } catch (err) {
     identity.sendError(res, err, 'Failed to update event');
@@ -433,18 +540,30 @@ router.delete('/:clubId/events/:eventId', verifyClubAccess, async (req, res) => 
   try {
     // Scoped to club_id, same as the UPDATE above. The audit row keeps the
     // event's details, since the event itself is gone afterwards.
+    // Registration responses go with the event (FK cascade); their private
+    // files and the QR image are removed from storage after the commit.
     const deleted = await pool.transaction(async (client) => {
+      const files = await client.query(
+        `SELECT payment_screenshot_key, files FROM form_responses WHERE event_id = $1 AND club_id = $2`,
+        [eventId, clubId]
+      );
       const { rows } = await client.query(
         'DELETE FROM events WHERE id = $1 AND club_id = $2 RETURNING *',
         [eventId, clubId]
       );
-      if (!rows[0]) return false;
+      if (!rows[0]) return null;
+      if (rows[0].registration_form_id) {
+        await client.query('DELETE FROM forms WHERE id = $1 AND club_id = $2', [rows[0].registration_form_id, clubId]);
+      }
       const before = {};
       for (const key of AUDITED_EVENT_FIELDS) before[key] = rows[0][key];
       await audit(req, { action: 'event.delete', targetType: 'event', targetId: eventId, clubId, before }, client);
-      return true;
+      const keys = files.rows.flatMap((r) => [r.payment_screenshot_key, ...Object.values(r.files || {})]).filter(Boolean);
+      return { qr: rows[0].payment_qr_url, keys };
     });
     if (!deleted) return res.status(404).json({ error: 'Event not found for this club' });
+    await privateFiles.removeFiles(deleted.keys);
+    await images.removeImageByUrl(deleted.qr);
     res.status(204).end();
   } catch (err) {
     identity.sendError(res, err, 'Delete failed');

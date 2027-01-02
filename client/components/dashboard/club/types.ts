@@ -22,6 +22,27 @@ export type ClubMember = {
   roll_number?: string | null;
 };
 
+/** One row of the Registrations tab (form_responses). */
+export type RegistrationItem = {
+  id: number | string;
+  event_id: number;
+  status: import('../../../lib/forms').RegistrationStatus;
+  answers: Record<string, unknown>;
+  rejection_reason: string | null;
+  submitted_at: string;
+  reviewed_at: string | null;
+  has_payment_screenshot: boolean;
+  file_fields: string[];
+  student_name: string;
+  student_email: string;
+  roll_number: string | null;
+  event_title: string;
+  event_date: string;
+  fee_amount: string | null;
+  registration_type: string;
+  fields: import('../../../lib/forms').FormField[];
+};
+
 /** One row of the club's Activity tab (audit_log). */
 export type ActivityItem = {
   id: number | string;
@@ -52,6 +73,12 @@ export type Event = {
   certificates_generated: number;
   created_at: string;
   custom_html?: string;
+  club_id?: string;
+  registration_type?: 'one_click' | 'form' | 'form_with_payment' | 'closed';
+  registration_form_id?: number | null;
+  fee_amount?: string | null;
+  payment_qr_url?: string | null;
+  payment_instructions?: string | null;
 };
 
 export type Certificate = {

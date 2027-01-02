@@ -19,6 +19,7 @@ import {
   Menu,
   X,
   History,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useDashboard } from './context';
 import DashboardTabs from './DashboardTabs';
@@ -41,6 +42,7 @@ export default function DashboardShell() {
     committee,
     events,
     subscriptions,
+    pendingRegistrations,
     logout,
     isEventModalOpen,
     isCertModalOpen,
@@ -65,6 +67,7 @@ export default function DashboardShell() {
     { id: 'committee', label: 'Committee', icon: Users, color: 'from-purple-500 to-pink-500' },
     { id: 'events', label: 'Events', icon: Calendar, color: 'from-orange-500 to-red-500' },
     { id: 'rsvps', label: 'RSVPs', icon: Bookmark, color: 'from-blue-500 to-indigo-500' },
+    { id: 'registrations', label: 'Registrations', icon: ClipboardCheck, color: 'from-amber-500 to-orange-500' },
     {
       id: 'certificates',
       label: 'Certificates',
@@ -185,6 +188,11 @@ export default function DashboardShell() {
                     {committee.length}
                   </span>
                 )}
+                {item.id === 'registrations' && pendingRegistrations > 0 && (
+                  <span className="bg-amber-100 text-amber-800 text-xs rounded-full px-2 py-1 ml-auto" title="Payments waiting for you to verify">
+                    {pendingRegistrations}
+                  </span>
+                )}
                 {item.id === 'events' && events.length > 0 && (
                   <span className="bg-orange-100 text-orange-700 text-xs rounded-full px-2 py-1 ml-auto">
                     {events.length}
@@ -234,6 +242,7 @@ export default function DashboardShell() {
                   {activeSection === 'analytics' && 'View club performance'}
                   {activeSection === 'settings' && 'Configure club settings'}
                   {activeSection === 'activity' && 'Everything changed from this club account'}
+                  {activeSection === 'registrations' && 'Form answers and payments to verify'}
                 </p>
               </div>
             </div>
