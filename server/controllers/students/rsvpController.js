@@ -24,7 +24,7 @@ exports.rsvpEvent = async (req, res) => {
     // published events of the student's own university can be joined; drafts
     // and other campuses answer 404 so their existence is not revealed.
     const eventResult = await client.query(`
-      SELECT e.id, e.club_id, e.max_capacity FROM events e
+      SELECT e.id, e.club_id, e.max_capacity, e.registration_type FROM events e
         JOIN clubs c ON c.id = e.club_id
        WHERE e.id = $1 AND e.status = 'Published' AND c.university_id = $2
        FOR UPDATE OF e
@@ -36,6 +36,17 @@ exports.rsvpEvent = async (req, res) => {
     }
 
     const event = eventResult.rows[0];
+
+    // One-click RSVP only for one-click events: form and paid events go
+    // through POST /registrations/:eventId so the form and fee cannot be skipped.
+    if (event.registration_type !== 'one_click') {
+      await client.query('ROLLBACK');
+      const closed = event.registration_type === 'closed';
+      return res.status(409).json({
+        error: closed ? 'Registration for this event is closed' : 'This event needs a registration form',
+        code: closed ? 'REGISTRATION_CLOSED' : 'FORM_REQUIRED',
+      });
+    }
 
     const countResult = await client.query(`
       SELECT COUNT(*) FROM rsvps WHERE event_id = $1
@@ -120,7 +131,17 @@ exports.cancelRSVP = async (req, res) => {
     const deleteResult = await client.query(`
       DELETE FROM rsvps
       WHERE user_id = $1 AND event_id = $2
+      RETURNING form_response_id
     `, [userId, eventId]);
+    // A form registration is kept as 'cancelled' (the club keeps the record,
+    // e.g. of a payment) and the student can register again later.
+    const responseId = deleteResult.rows[0]?.form_response_id;
+    if (responseId) {
+      await client.query(
+        `UPDATE form_responses SET status = 'cancelled', updated_at = now() WHERE id = $1 AND user_id = $2`,
+        [responseId, userId]
+      );
+    }
 
     if (deleteResult.rowCount === 0) {
       await client.query('ROLLBACK');
@@ -155,7 +176,7 @@ exports.cancelRSVP = async (req, res) => {
 exports.getStudentRSVPs = async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT events.* FROM events
+      SELECT events.*, rsvps.status AS rsvp_status FROM events
       JOIN rsvps ON events.id = rsvps.event_id
       WHERE rsvps.user_id = $1
     `, [req.user.id]);

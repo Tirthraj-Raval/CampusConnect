@@ -6,15 +6,13 @@ import { motion, AnimatePresence } from 'framer-motion';
 import HtmlFrame from '../../HtmlFrame';
 import { X, ArrowLeft, Info } from 'lucide-react';
 import { useDashboard } from './context';
+import RegistrationPanel from './RegistrationPanel';
 
 export default function EventDetailsModal() {
   const {
     showEventDetails,
     selectedEvent,
     setShowEventDetails,
-    isEventRSVPed,
-    cancelRsvp,
-    rsvpEvent,
   } = useDashboard();
   const renderEventDetails = () => (
     <Modal
@@ -101,25 +99,7 @@ export default function EventDetailsModal() {
             </div>
 
             <div className="space-y-4">
-              {isEventRSVPed(selectedEvent.id) ? (
-                <motion.button
-                  onClick={() => cancelRsvp(parseInt(selectedEvent.id))}
-                  className="w-full bg-gradient-to-r from-red-500 to-red-600 text-white px-6 py-3 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  Cancel RSVP
-                </motion.button>
-              ) : (
-                <motion.button
-                  onClick={() => rsvpEvent(selectedEvent.id)}
-                  className="w-full bg-gradient-to-r from-emerald-500 to-sky-500 text-white px-6 py-3 rounded-xl font-semibold shadow-lg hover:shadow-xl transition-all duration-300"
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.98 }}
-                >
-                  RSVP to Event
-                </motion.button>
-              )}
+              <RegistrationPanel eventId={String(selectedEvent.id)} />
 
               <motion.button
                 onClick={() => {

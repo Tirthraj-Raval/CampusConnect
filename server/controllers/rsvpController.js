@@ -48,7 +48,8 @@ exports.downloadRSVPsByEvent = async (req, res) => {
     if (!event.rows[0]) return res.status(404).json({ error: 'Event not found for this club' });
 
     const result = await pool.query(`
-      SELECT s.name, s.email, r.rsvp_time
+      SELECT s.name, s.email, r.rsvp_time,
+             CASE r.status WHEN 'confirmed' THEN 'Confirmed' ELSE 'Payment pending' END AS status
       FROM rsvps r
       JOIN users s ON s.id = r.user_id
       WHERE r.event_id = $1
@@ -63,6 +64,7 @@ exports.downloadRSVPsByEvent = async (req, res) => {
       { key: 'name', title: 'Name' },
       { key: 'email', title: 'Email' },
       { key: 'rsvp_time', title: 'RSVP Time' },
+      { key: 'status', title: 'Status' },
     ], result.rows);
   } catch (err) {
     console.error('Download error:', err);
@@ -75,7 +77,8 @@ exports.downloadAllRSVPs = async (req, res) => {
 
   try {
     const result = await pool.query(`
-      SELECT e.title AS event_name, s.name, s.email, r.rsvp_time
+      SELECT e.title AS event_name, s.name, s.email, r.rsvp_time,
+             CASE r.status WHEN 'confirmed' THEN 'Confirmed' ELSE 'Payment pending' END AS status
       FROM rsvps r
       JOIN users s ON s.id = r.user_id
       JOIN events e ON e.id = r.event_id
@@ -94,6 +97,7 @@ exports.downloadAllRSVPs = async (req, res) => {
       { key: 'name', title: 'Name' },
       { key: 'email', title: 'Email' },
       { key: 'rsvp_time', title: 'RSVP Time' },
+      { key: 'status', title: 'Status' },
     ], result.rows);
   } catch (err) {
     console.error('All RSVPs download error:', err);

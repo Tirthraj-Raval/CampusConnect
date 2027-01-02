@@ -435,7 +435,11 @@ export function useStudentDashboard() {
 
       const data = await res.json();
 
-      if (!res.ok) {
+      if (!res.ok && data.code === 'FORM_REQUIRED') {
+        // This event has a registration form: open it instead.
+        showSuccessToast('This event has a short registration form');
+        fetchEventDetails(String(eventId));
+      } else if (!res.ok) {
         showErrorToast(data.error || 'RSVP failed');
       } else {
         showSuccessToast('RSVP successful!');
@@ -674,6 +678,7 @@ export function useStudentDashboard() {
     unsubscribeClub,
     rsvpEvent,
     cancelRsvp,
+    fetchRsvps,
     fetchEventDetails,
     toasts,
     showSuccessToast,

@@ -14,6 +14,7 @@ const SubscriptionsTab = memo(dynamic(() => import('./SubscriptionsTab')));
 const AnalyticsTab = memo(dynamic(() => import('./AnalyticsTab')));
 const SettingsTab = memo(dynamic(() => import('./SettingsTab')));
 const ActivityTab = memo(dynamic(() => import('./ActivityTab')));
+const RegistrationsTab = memo(dynamic(() => import('./RegistrationsTab')));
 const tabs = {
   dashboard: OverviewTab,
   committee: CommitteeTab,
@@ -25,6 +26,7 @@ const tabs = {
   analytics: AnalyticsTab,
   settings: SettingsTab,
   activity: ActivityTab,
+  registrations: RegistrationsTab,
 };
 export default function DashboardTabs({ activeSection }: { activeSection: string }) {
   useEffect(
@@ -40,6 +42,7 @@ export default function DashboardTabs({ activeSection }: { activeSection: string
         () => import('./AnalyticsTab'),
         () => import('./SettingsTab'),
         () => import('./ActivityTab'),
+        () => import('./RegistrationsTab'),
       ]),
     [],
   );
